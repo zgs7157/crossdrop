@@ -1,4 +1,5 @@
-/* 传输核心：PeerJS 信令 + WebRTC 数据通道 + 分片文件协议 */
+/* 传输核心：PeerJS 信令 + WebRTC 数据通道 + 自建中继 + 严格有序分片文件协议 */
+
 (function (global) {
   'use strict';
 
@@ -7,6 +8,7 @@
   const LOW_WATER = 1 * 1024 * 1024;
   const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   const PEER_PREFIX = 'crossdrop-';
+  const ACK_TIMEOUT = 60000;
 
   function randomCode(length) {
     const len = length || 8;
@@ -32,7 +34,16 @@
 
   function displayCode(code) {
     const raw = String(code || '');
-    return raw.slice(0, 4) + '-' + raw.slice(4);
+    return raw.length > 4 ? raw.slice(0, 4) + '-' + raw.slice(4) : raw;
+  }
+
+  function listenOff(target, type, fn) {
+    try {
+      if (target && typeof target.off === 'function') target.off(type, fn);
+      else if (target && typeof target.removeListener === 'function') target.removeListener(type, fn);
+    } catch {
+      /* 忽略 */
+    }
   }
 
   function create(options) {
@@ -46,25 +57,41 @@
     let code = '';
     let destroyed = false;
     let starting = false;
-    let retryTimer = null;
-    let idAttempts = 0;
-    let pendingTarget = null;
-
-    let codeEmitted = false;
-    let relayHost = null;
-    let relayGuest = null;
-    let relayFallbackTimer = null;
     let linkMode = 'auto';
+
+    let retryTimer = null;
+    let peerBackoff = 2500;
+    let idAttempts = 0;
+    let emittedCode = '';
+
+    let relayHost = null;
+    let rehostTimer = null;
+    let rehostDelay = 3000;
+    let hostFatal = false;
+    let lastHostNoticeAt = 0;
+
+    let guestAttempt = null;
+    const guestLinks = new Set();
+    let relayFallbackTimer = null;
+
+    let pendingTarget = null;
+    let pendingTimer = null;
+    let connectTarget = '';
 
     let sending = false;
     let cancelRequested = false;
     let queueCursor = 0;
     let activeSendId = null;
     let activeBatch = [];
+    let remoteSendError = '';
 
     let current = null;
-    let recvChain = Promise.resolve();
+    let rxChain = Promise.resolve();
     let peerInfo = null;
+    let peerAckSupported = false;
+    const ackWaiters = new Map();
+    let connectedFlag = false;
+    let peerUnavailableAt = 0;
 
     function status(state, message) {
       emit('status', { state: state, message: message });
@@ -72,6 +99,22 @@
 
     function notice(level, message) {
       emit('notice', { level: level, message: message });
+    }
+
+    function emitCode(force) {
+      if (!force && emittedCode === code) return;
+      emittedCode = code;
+      emit('code', { code: code, display: displayCode(code) });
+    }
+
+    function sendControl(obj) {
+      if (!conn || !conn.open) return false;
+      try {
+        conn.send(JSON.stringify(obj));
+        return true;
+      } catch {
+        return false;
+      }
     }
 
     function peerOptions() {
@@ -82,8 +125,16 @@
       };
       const signal = config.signaling || {};
       if (signal.mode === 'custom' && signal.host) {
-        result.host = signal.host;
+        const raw = String(signal.host).trim();
+        result.host = raw.replace(/^(wss?|https?):\/\//i, '').split('/')[0];
         result.port = Number(signal.port) || 443;
+        try {
+          const parsed = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'http://' + raw);
+          if (parsed.hostname) result.host = parsed.hostname;
+          if (parsed.port && (!signal.port || Number(signal.port) === 443)) result.port = Number(parsed.port);
+        } catch {
+          /* 使用已清理的 host */
+        }
         result.path = signal.path || '/';
         result.key = signal.key || 'peerjs';
         result.secure = signal.secure !== false;
@@ -94,13 +145,7 @@
     function relayConfig() {
       const config = getConfig() || {};
       const relay = config.relay || {};
-      return { url: relay.url || '', token: relay.token || '' };
-    }
-
-    function emitCode() {
-      if (codeEmitted) return;
-      codeEmitted = true;
-      emit('code', { code: code, display: displayCode(code) });
+      return { url: String(relay.url || '').trim(), token: relay.token || '' };
     }
 
     function start() {
@@ -122,10 +167,13 @@
       if (usePeer) startPeer();
     }
 
+    /* ------------------------------------------------------------ 自建服务主机位 */
+
     function startRelayHost() {
-      if (destroyed || relayHost) return;
+      if (destroyed || relayHost || linkMode === 'peer') return;
       const relay = relayConfig();
       if (!relay.url) return;
+      hostFatal = false;
 
       const link = global.CDRelay.create({
         url: relay.url,
@@ -136,128 +184,190 @@
       relayHost = link;
 
       link.on('registered', function () {
-        emitCode();
-        if (linkMode === 'relay') {
-          status('ready', '就绪 · 等待对方连接');
-        } else {
-          status('boot', '已连上自建服务，等待对方连接');
+        if (destroyed || relayHost !== link) return;
+        rehostDelay = 3000;
+        emitCode(false);
+        if (!(conn && conn.open)) {
+          status('ready', linkMode === 'relay' ? '就绪 · 等待对方连接' : '自建服务已就绪，等待对方连接');
         }
       });
 
-      link.on('open', function () {
-        attach(link, false, 'relay');
+      link.on('connection', function (session) {
+        if (destroyed || relayHost !== link) {
+          try { session.close(true); } catch { /* 忽略 */ }
+          return;
+        }
+        attach(session, false, 'relay');
       });
 
       link.on('error', function (payload) {
+        if (destroyed || relayHost !== link) return;
         const reason = payload && payload.reason;
-        if (reason === 'socket') {
-          notice('warn', '自建服务连不上：' + (payload.message || '地址或端口不对'));
-        } else if (reason === 'token') {
+        if (reason === 'token') {
+          hostFatal = true;
+          status('error', '自建服务口令不对，请在设置里检查');
           notice('error', '自建服务口令不对，请在设置里检查');
+        } else if (reason === 'socket') {
+          const now = Date.now();
+          if (now - lastHostNoticeAt > 15000) {
+            lastHostNoticeAt = now;
+            notice('warn', '自建服务暂时连不上，正在自动重试');
+          }
         }
       });
 
-      link.on('close', function () {
-        if (relayHost === link) relayHost = null;
+      link.on('close', function (payload) {
+        if (relayHost !== link) return;
+        relayHost = null;
         if (destroyed) return;
-        if (conn === link) {
-          conn = null;
-          peerInfo = null;
-          abortCurrent();
-          emit('disconnected', {});
-          status('ready', '连接已断开');
+        const reason = (payload && payload.reason) || '';
+        if (hostFatal || reason === 'token') {
+          status('error', '自建服务口令不对，请在设置里检查');
+          return;
         }
-        /* 主机位掉了就重新注册 */
+        if (linkMode === 'peer') return;
         scheduleRelayRehost();
       });
     }
 
-    let rehostTimer = null;
     function scheduleRelayRehost() {
-      if (rehostTimer || destroyed) return;
+      if (rehostTimer || destroyed || linkMode === 'peer') return;
       rehostTimer = setTimeout(function () {
         rehostTimer = null;
-        if (destroyed) return;
+        if (destroyed || linkMode === 'peer') return;
         if (!relayConfig().url) return;
         startRelayHost();
-      }, 3000);
+      }, rehostDelay);
+      rehostDelay = Math.min(rehostDelay * 2, 30000);
     }
 
+    function closeRelayHost() {
+      if (rehostTimer) {
+        clearTimeout(rehostTimer);
+        rehostTimer = null;
+      }
+      const old = relayHost;
+      relayHost = null;
+      if (old) {
+        try { old.close(); } catch { /* 忽略 */ }
+      }
+    }
+
+    /* ------------------------------------------------------------ PeerJS 信令 */
+
     function startPeer() {
-      if (destroyed || starting) return;
+      if (destroyed || peer) return;
       starting = true;
-      status('boot', '正在连接信令服务');
+      if (!(conn && conn.open) && linkMode !== 'relay') status('boot', '正在连接信令服务');
+
       let instance;
       try {
         instance = new global.Peer(PEER_PREFIX + code.toLowerCase(), peerOptions());
       } catch (error) {
         starting = false;
         status('error', '无法初始化连接：' + (error && error.message ? error.message : '未知错误'));
+        scheduleRebuild();
         return;
       }
 
       peer = instance;
 
       instance.on('open', function () {
+        if (destroyed || peer !== instance) return;
         starting = false;
         idAttempts = 0;
-        emitCode();
+        peerBackoff = 2500;
+        emitCode(false);
         if (conn && conn.open) {
           status('connected', '已连接');
         } else {
           status('ready', '就绪 · 等待对方连接');
         }
-        if (pendingTarget) {
+        if (pendingTarget && !(conn && conn.open)) {
           const target = pendingTarget;
-          pendingTarget = null;
-          setTimeout(function () { connectTo(target); }, 0);
+          clearPendingTarget();
+          setTimeout(function () {
+            if (!destroyed && !(conn && conn.open)) connectTo(target);
+          }, 0);
         }
       });
 
       instance.on('connection', function (incoming) {
+        if (destroyed || peer !== instance) {
+          try { incoming.close(); } catch { /* 忽略 */ }
+          return;
+        }
+        incoming.__cdOwnerPeer = instance;
         attach(incoming, false, 'peer');
       });
 
       instance.on('disconnected', function () {
-        if (destroyed) return;
-        status('boot', '信令断开，正在重连');
+        if (destroyed || peer !== instance) return;
+        /* 信令断开不影响已建立的 DataConnection，仅在无连接时提示重连 */
+        if (!(conn && conn.open)) status('boot', '信令断开，正在重连');
         try {
           instance.reconnect();
-        } catch (error) {
+        } catch {
           scheduleRebuild();
         }
       });
 
       instance.on('close', function () {
-        if (destroyed) return;
-        status('boot', '信令连接关闭，正在重建');
+        if (destroyed || peer !== instance) return;
+        peer = null;
+        starting = false;
+        if (!(conn && conn.open)) status('boot', '信令连接关闭，正在重建');
         scheduleRebuild();
       });
 
       instance.on('error', function (error) {
+        if (destroyed || peer !== instance) return;
         const type = error && error.type;
-        starting = false;
+        if (type !== 'unavailable-id') starting = false;
+
         if (type === 'unavailable-id') {
           idAttempts += 1;
-          if (idAttempts <= 3) {
+          if (idAttempts <= 5) {
+            /* 连接码与公网上其它用户冲突：换码后主机位与信令都要同步更新 */
             code = randomCode(8);
-            rebuildPeer();
+            closeRelayHost();
+            const old = peer;
+            peer = null;
+            try { old.removeAllListeners(); old.destroy(); } catch { /* 忽略 */ }
+            starting = false;
+            emitCode(true);
+            start();
             return;
           }
           status('error', '连接码被占用，请稍后重试');
           return;
         }
+
         if (type === 'peer-unavailable') {
-          status(conn && conn.open ? 'connected' : 'ready', '没有找到对方');
-          notice('warn', '对方不在线，或连接码输入有误');
+          if (conn && conn.open) return;
+          clearPendingTarget();
+          const now = Date.now();
+          if (now - peerUnavailableAt > 2500) {
+            peerUnavailableAt = now;
+            notice('warn', canRelayNow() ? '直连未找到对方，尝试通过自建服务连接…' : '对方不在线，或连接码输入有误');
+          }
+          if (relayFallbackTimer && connectTarget) {
+            clearTimeout(relayFallbackTimer);
+            relayFallbackTimer = null;
+            connectRelay(connectTarget);
+          } else if (!(conn && conn.open)) {
+            status('ready', canRelayNow() ? '直连未找到对方' : '没有找到对方');
+          }
           return;
         }
+
         if (type === 'browser-incompatible') {
           status('error', '当前浏览器不支持 WebRTC');
           return;
         }
+
         if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') {
-          status('error', '信令服务连不上，正在重试');
+          if (!(conn && conn.open)) status('error', '信令服务连不上，正在重试');
           scheduleRebuild();
           return;
         }
@@ -265,19 +375,30 @@
       });
     }
 
+    function canRelayNow() {
+      const config = getConfig() || {};
+      return (config.linkMode || linkMode) !== 'peer' && !!relayConfig().url;
+    }
+
     function scheduleRebuild() {
-      if (destroyed) return;
-      if (retryTimer) return;
+      if (destroyed || retryTimer) return;
+      const delay = peerBackoff;
+      peerBackoff = Math.min(peerBackoff * 2, 30000);
       retryTimer = setTimeout(function () {
         retryTimer = null;
         rebuildPeer();
-      }, 2500);
+      }, delay);
     }
 
     function rebuildPeer() {
       if (destroyed) return;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       const old = peer;
       peer = null;
+      starting = false;
       if (old) {
         try {
           old.removeAllListeners();
@@ -286,10 +407,45 @@
           /* 已销毁 */
         }
       }
-      conn = null;
-      starting = false;
-      retryTimer = retryTimer || null;
-      start();
+      /* 重建信令只清理属于旧 Peer 的通道，不影响正在用的自建中继连接 */
+      if (conn && conn.kind === 'peer' && (!old || conn.__cdOwnerPeer === old)) {
+        const staleConn = conn;
+        conn = null;
+        try { staleConn.close(); } catch { /* 忽略 */ }
+      }
+      startPeer();
+    }
+
+    /* ------------------------------------------------------------ 主动连接 */
+
+    function clearPendingTarget() {
+      pendingTarget = null;
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+    }
+
+    function cancelGuestAttempt(closeAttachedToo) {
+      const attempt = guestAttempt;
+      guestAttempt = null;
+      if (attempt) {
+        attempt.cancelled = true;
+        if (attempt.timer) clearTimeout(attempt.timer);
+        if (attempt.link && (!attempt.attached || closeAttachedToo)) {
+          try { attempt.link.close(); } catch { /* 忽略 */ }
+        }
+      }
+    }
+
+    function cancelOutgoingPlan() {
+      clearPendingTarget();
+      if (relayFallbackTimer) {
+        clearTimeout(relayFallbackTimer);
+        relayFallbackTimer = null;
+      }
+      cancelGuestAttempt(false);
+      connectTarget = '';
     }
 
     function connectTo(input) {
@@ -306,43 +462,51 @@
         notice('warn', '已经有一个连接了，请先断开');
         return false;
       }
-      if (conn && conn.open) {
-        notice('warn', '已经有一个连接了，请先断开');
+      if (conn || pendingTarget || relayFallbackTimer || (guestAttempt && !guestAttempt.attached)) {
+        notice('warn', '正在连接中，请稍候');
         return false;
       }
 
-      const relay = relayConfig();
-      const canRelay = linkMode !== 'peer' && !!relay.url;
-      const peerReady = !!peer && peer.open;
+      const config = getConfig() || {};
+      linkMode = config.linkMode || linkMode || 'auto';
+      const canRelay = linkMode !== 'peer' && !!relayConfig().url;
+      if (linkMode === 'relay' && !canRelay) {
+        status('error', '未配置自建服务地址，无法使用自建服务连接');
+        return false;
+      }
 
+      connectTarget = target;
       status('connecting', '正在连接 ' + displayCode(target));
-      emit('connecting', { target: target });
+      emit('connecting', { target: target, display: displayCode(target) });
 
+      const peerReady = !!(peer && peer.open);
       if (linkMode !== 'relay') {
         if (peerReady) {
           const dataConnection = peer.connect(PEER_PREFIX + target.toLowerCase(), {
             reliable: true,
             serialization: 'binary'
           });
+          dataConnection.__cdOwnerPeer = peer;
           attach(dataConnection, true, 'peer');
         } else {
           pendingTarget = target;
-          notice('info', '信令还在连接，连上后会立刻与对方建立通道');
+          pendingTimer = setTimeout(function () {
+            pendingTimer = null;
+            if (pendingTarget !== target || destroyed || (conn && conn.open)) return;
+            pendingTarget = null;
+            notice('warn', '信令连接超时，请检查网络或改用自建服务');
+            status('ready', '连接超时');
+          }, 25000);
+          notice('info', '信令还在连接，连上后会自动与对方建立通道');
         }
       }
 
       if (canRelay) {
-        if (relayFallbackTimer) clearTimeout(relayFallbackTimer);
         const delay = peerReady ? 4000 : 0;
         relayFallbackTimer = setTimeout(function () {
           relayFallbackTimer = null;
-          connectRelay(target);
+          if (!conn || !conn.open) connectRelay(target);
         }, delay);
-      }
-
-      if (linkMode === 'relay' && !canRelay) {
-        status('error', '未配置自建服务，无法连接');
-        return false;
       }
 
       return true;
@@ -353,147 +517,255 @@
       const relay = relayConfig();
       if (!relay.url) return;
 
-      let attempts = 0;
+      /* 清理上一轮尚未建立成功的 guest 连接 */
+      cancelGuestAttempt(false);
+
+      const attempt = { target: target, attempts: 0, timer: null, cancelled: false, link: null, attached: false };
+      guestAttempt = attempt;
+
+      const isActive = function () {
+        return !destroyed && !attempt.cancelled && guestAttempt === attempt && !(conn && conn.open);
+      };
+
       const open = function () {
-        relayGuest = global.CDRelay.create({
-          url: relay.url,
-          token: relay.token,
-          role: 'guest',
-          target: target
+        attempt.timer = null;
+        if (!isActive()) return;
+        attempt.attempts += 1;
+
+        let link;
+        try {
+          link = global.CDRelay.create({
+            url: relay.url,
+            token: relay.token,
+            role: 'guest',
+            target: target
+          });
+        } catch (error) {
+          if (isActive()) attempt.timer = setTimeout(open, 2000);
+          return;
+        }
+
+        attempt.link = link;
+        guestLinks.add(link);
+        let sessionStarted = false;
+
+        link.on('connection', function (session) {
+          if (!isActive()) {
+            try { session.close(true); } catch { /* 忽略 */ }
+            return;
+          }
+          sessionStarted = true;
+          attempt.attached = true;
+          attach(session, true, 'relay');
         });
 
-        relayGuest.on('open', function () {
-          attach(relayGuest, true, 'relay');
-        });
-
-        relayGuest.on('error', function (payload) {
+        link.on('error', function (payload) {
           const reason = payload && payload.reason;
-          if (reason === 'no-host') {
-            attempts += 1;
-            if (attempts <= 3 && !destroyed && !(conn && conn.open)) {
-              setTimeout(open, 3000);
-              return;
-            }
-            notice('warn', '自建服务上没有找到对方：确认双方填的是同一个服务地址和口令');
-            status(conn && conn.open ? 'connected' : 'ready', '没有找到对方');
-            return;
-          }
           if (reason === 'token') {
+            attempt.cancelled = true;
+            status('error', '自建服务口令不对，请在设置里检查');
             notice('error', '自建服务口令不对，请在设置里检查');
-            return;
-          }
-          if (reason === 'socket') {
-            notice('error', '自建服务连不上：' + (payload.message || '地址或端口不对'));
           }
         });
 
-        relayGuest.on('close', function () {
-          if (destroyed || conn !== relayGuest) return;
-          conn = null;
-          peerInfo = null;
-          abortCurrent();
-          emit('disconnected', {});
-          status('ready', '连接已断开');
+        link.on('close', function (payload) {
+          guestLinks.delete(link);
+          if (relayGuestIs(link)) relayGuestClear(link);
+          if (sessionStarted || destroyed || !isActive()) return;
+
+          const reason = (payload && payload.reason) || 'socket';
+          if (reason === 'token') {
+            attempt.cancelled = true;
+            status('error', '自建服务口令不对，请在设置里检查');
+            return;
+          }
+          if (reason === 'busy') {
+            attempt.cancelled = true;
+            status('ready', '对方正在连接其他设备');
+            notice('warn', '对方正在连接或传输其它会话，请稍后再试');
+            return;
+          }
+          if (reason === 'no-host' && attempt.attempts < 4) {
+            attempt.timer = setTimeout(open, 1800);
+            return;
+          }
+          if (reason === 'no-host') {
+            attempt.cancelled = true;
+            status('ready', '没有找到对方');
+            notice('warn', '自建服务上没有找到对方：确认双方填的是同一个服务地址和口令');
+            return;
+          }
+          if (attempt.attempts < 4) {
+            attempt.timer = setTimeout(open, 2200);
+            return;
+          }
+          attempt.cancelled = true;
+          status('ready', '连接失败');
+          notice('error', '自建服务连不上：请检查地址、端口、证书与防火墙');
         });
       };
 
       open();
     }
 
-    function attach(dataConnection, outgoing, kind) {
-      const linkKind = kind || 'peer';
+    function relayGuestIs(link) {
+      return guestLinks.has(link);
+    }
+    function relayGuestClear(link) {
+      guestLinks.delete(link);
+    }
 
-      if (conn && conn !== dataConnection) {
-        if (conn.open) {
-          try {
-            dataConnection.close();
-          } catch {
-            /* 已关闭 */
-          }
-          notice('warn', '已有连接，拒绝了新的连入请求');
-          return;
-        }
-        /* 旧通道还没建立：直接让位给新通道（直连失败转中继时会走到这里） */
-        try {
-          conn.close();
-        } catch {
-          /* 忽略 */
-        }
+    /* ------------------------------------------------------------ 数据通道绑定 */
+
+    function attach(dataConnection, outgoing, kind) {
+      if (destroyed || !dataConnection) {
+        try { if (dataConnection) dataConnection.close(); } catch { /* 忽略 */ }
+        return;
       }
+
+      const linkKind = kind || 'peer';
+      const previous = conn;
+      conn = dataConnection;
+      conn.kind = linkKind;
 
       if (relayFallbackTimer) {
         clearTimeout(relayFallbackTimer);
         relayFallbackTimer = null;
       }
 
-      conn = dataConnection;
-      conn.kind = linkKind;
+      if (previous && previous !== dataConnection) {
+        try { previous.close(); } catch { /* 旧通道关闭事件会因 conn 已变更而忽略 */ }
+      }
 
-      const timeout = linkKind === 'relay' ? 15000 : 22000;
-      let handshakeTimer = setTimeout(function () {
-        if (!dataConnection.open) {
-          status('ready', '连接超时');
-          if (linkKind === 'relay') {
-            notice('warn', '自建服务通道没有建立：检查地址、口令与端口是否放通');
+      let closedHandled = false;
+      let opened = false;
+      let lastErrorAt = 0;
+
+      const finishClose = function (message) {
+        if (closedHandled) return;
+        closedHandled = true;
+        clearTimeout(handshakeTimer);
+        listenOff(dataConnection, 'open', onOpen);
+        listenOff(dataConnection, 'data', onData);
+        listenOff(dataConnection, 'close', onClose);
+        listenOff(dataConnection, 'error', onError);
+        if (conn !== dataConnection) return;
+
+        conn = null;
+        peerInfo = null;
+        peerAckSupported = false;
+        rejectAckWaiters(new Error('连接已断开'));
+        abortCurrent(false);
+        status((peer && peer.open) || relayHost ? 'ready' : 'boot', message || '连接已断开');
+        emitDisconnected();
+      };
+
+      const onOpen = function () {
+        if (opened || closedHandled) return;
+        if (destroyed || conn !== dataConnection) {
+          try { dataConnection.close(); } catch { /* 忽略 */ }
+          return;
+        }
+        opened = true;
+        clearTimeout(handshakeTimer);
+        clearPendingTarget();
+        connectTarget = '';
+        if (relayFallbackTimer) {
+          clearTimeout(relayFallbackTimer);
+          relayFallbackTimer = null;
+        }
+        /* 其它通道已连上：取消还没完成的 guest 尝试（已绑定的当前 guest 除外） */
+        if (guestAttempt) {
+          if (guestAttempt.attached && guestAttempt.link && dataConnection.__cdOwnerLink === guestAttempt.link) {
+            guestAttempt = null;
           } else {
-            notice('warn', '直连没有建立：可在设置里填自建服务地址，自动改走中继');
-          }
-          try {
-            dataConnection.close();
-          } catch {
-            /* 忽略 */
+            cancelGuestAttempt(false);
           }
         }
-      }, timeout);
 
-      dataConnection.on('open', function () {
-        clearTimeout(handshakeTimer);
+        connectedFlag = true;
         status('connected', outgoing ? '已连接到对方' : '对方已接入');
-        emit('connected', { mine: outgoing });
+        emit('connected', { mine: outgoing, kind: linkKind });
         try {
-          dataConnection.send(JSON.stringify({ t: 'hello', name: selfName(), platform: navigator.userAgent.indexOf('Electron') >= 0 ? 'desktop' : 'web' }));
+          dataConnection.send(JSON.stringify({
+            t: 'hello',
+            name: selfName(),
+            platform: navigator.userAgent.indexOf('Electron') >= 0 ? 'desktop' : 'web',
+            ack: true
+          }));
         } catch {
-          /* 发送 hello 失败不致命 */
+          /* hello 发送失败由后续控制/关闭处理 */
         }
         if (linkKind === 'relay') {
           emit('transport', { relay: true, kind: 'relay', localType: 'relay', remoteType: 'relay' });
         } else {
-          setTimeout(inspectTransport, 1500);
+          inspectTransport(dataConnection, 0);
         }
-      });
+      };
 
-      dataConnection.on('data', handleData);
+      const onData = function (data) {
+        if (destroyed || closedHandled || conn !== dataConnection) return;
+        enqueueIncoming(data);
+      };
 
-      dataConnection.on('close', function () {
-        clearTimeout(handshakeTimer);
-        if (conn !== dataConnection) return;
-        conn = null;
-        peerInfo = null;
-        abortCurrent();
-        emit('disconnected', {});
-        status((peer && peer.open) || relayHost ? 'ready' : 'boot', '连接已断开');
-      });
+      const onClose = function () {
+        finishClose('连接已断开');
+      };
 
-      dataConnection.on('error', function (error) {
+      const onError = function (error) {
+        const now = Date.now();
+        if (now - lastErrorAt < 3000) return;
+        lastErrorAt = now;
         notice('warn', '通道异常：' + (error && error.message ? error.message : '未知错误'));
-      });
+      };
 
-      dataConnection.on('iceStateChanged', function () {});
+      dataConnection.on('open', onOpen);
+      dataConnection.on('data', onData);
+      dataConnection.on('close', onClose);
+      dataConnection.on('error', onError);
+
+      if (linkKind === 'relay' && guestAttempt && guestAttempt.link) {
+        /* 标记这条 session 属于哪个 guest controller，避免 onOpen 误关自己 */
+        dataConnection.__cdOwnerLink = guestAttempt.link;
+      }
+
+      const timeout = linkKind === 'relay' ? 15000 : 22000;
+      var handshakeTimer = setTimeout(function () {
+        if (opened || closedHandled || conn !== dataConnection || dataConnection.open) return;
+        try { dataConnection.close(); } catch { /* 忽略 */ }
+        finishClose('连接超时');
+        notice('warn', linkKind === 'relay'
+          ? '自建服务通道没有建立：检查地址、口令与端口是否放通'
+          : '直连没有建立：可在设置里填自建服务地址，自动改走中继');
+      }, timeout);
+
+      if (dataConnection.open) setTimeout(onOpen, 0);
     }
 
-    function inspectTransport() {
-      const pc = conn && conn.peerConnection;
-      if (!pc || typeof pc.getStats !== 'function') return Promise.resolve();
-      return pc.getStats().then(function (stats) {
+    function emitDisconnected() {
+      if (!connectedFlag) return;
+      connectedFlag = false;
+      emit('disconnected', {});
+    }
+
+    function inspectTransport(sourceConn, attempt) {
+      const source = sourceConn || conn;
+      const pc = source && source.peerConnection;
+      if (!pc || typeof pc.getStats !== 'function') return;
+      pc.getStats().then(function (stats) {
+        if (destroyed || conn !== source) return;
         let pairId = null;
         stats.forEach(function (report) {
           if (report.type === 'transport' && report.selectedCandidatePairId) pairId = report.selectedCandidatePairId;
         });
         if (!pairId) {
           stats.forEach(function (report) {
-            if (report.type === 'candidate-pair' && (report.state === 'succeeded' || report.nominated)) {
-              if (!pairId) pairId = report.id;
-            }
+            if (report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') pairId = report.id;
+          });
+        }
+        if (!pairId) {
+          stats.forEach(function (report) {
+            if (!pairId && report.type === 'candidate-pair' && report.state === 'succeeded') pairId = report.id;
           });
         }
         let remoteType = null;
@@ -505,12 +777,36 @@
           remoteType = remote ? remote.candidateType : null;
           localType = local ? local.candidateType : null;
         }
-        const relayed = remoteType === 'relay' || localType === 'relay';
-        emit('transport', { relay: relayed, remoteType: remoteType, localType: localType });
+        if (!remoteType && !localType && (attempt || 0) < 2) {
+          setTimeout(function () { inspectTransport(source, (attempt || 0) + 1); }, 1500);
+          return;
+        }
+        emit('transport', { relay: remoteType === 'relay' || localType === 'relay', remoteType: remoteType, localType: localType });
       }).catch(function () {});
     }
 
-    function handleData(data) {
+    /* ------------------------------------------------------------ 严格有序接收 */
+
+    function toBytes(data) {
+      if (data instanceof ArrayBuffer || Object.prototype.toString.call(data) === '[object ArrayBuffer]') return Promise.resolve(new Uint8Array(data));
+      if (data && typeof data.arrayBuffer === 'function') {
+        return data.arrayBuffer().then(function (buffer) { return new Uint8Array(buffer); });
+      }
+      if (ArrayBuffer.isView(data)) {
+        return Promise.resolve(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      }
+      return Promise.resolve(null);
+    }
+
+    function enqueueIncoming(data) {
+      rxChain = rxChain.then(function () {
+        return processIncoming(data);
+      }).catch(function (error) {
+        return failCurrent(error && error.message ? error.message : '接收数据失败');
+      });
+    }
+
+    async function processIncoming(data) {
       if (typeof data === 'string') {
         let message = null;
         try {
@@ -518,98 +814,118 @@
         } catch {
           return;
         }
-        handleControl(message);
+        if (message) await handleControl(message);
         return;
       }
-
-      let toBytes;
-      if (data instanceof ArrayBuffer) {
-        toBytes = Promise.resolve(new Uint8Array(data));
-      } else if (data && typeof data.arrayBuffer === 'function') {
-        toBytes = data.arrayBuffer().then(function (buffer) { return new Uint8Array(buffer); });
-      } else if (ArrayBuffer.isView(data)) {
-        toBytes = Promise.resolve(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-      } else {
-        return;
-      }
-
+      const bytes = await toBytes(data);
+      if (!bytes || !bytes.byteLength || !current) return;
       const target = current;
-      if (!target) return;
-
-      toBytes.then(function (bytes) {
-        recvChain = recvChain.then(function () {
-          if (!current || current !== target || !current.sink) return Promise.resolve();
-          return Promise.resolve(current.sink.write(bytes)).then(function () {
-            current.received += bytes.byteLength;
-            emit('recv-progress', { id: current.id, received: current.received, size: current.size });
-          });
-        }).catch(function (error) {
-          notice('error', '写入文件失败：' + (error && error.message ? error.message : '未知错误'));
-          abortCurrent();
-        });
-      });
+      if (!target.sink) return;
+      if (target.received + bytes.byteLength > target.size) {
+        throw new Error('接收字节数超过文件声明大小');
+      }
+      await target.sink.write(bytes);
+      /* write 期间可能已断线取消 */
+      if (current !== target || target.finished) return;
+      target.received += bytes.byteLength;
+      emit('recv-progress', { id: target.id, received: target.received, size: target.size });
     }
 
-    function handleControl(message) {
+    async function handleControl(message) {
       if (!message || !message.t) return;
 
       if (message.t === 'hello') {
-        peerInfo = { name: message.name || '对方设备', platform: message.platform || 'web' };
+        peerInfo = {
+          name: String(message.name || '对方设备').slice(0, 80),
+          platform: String(message.platform || 'web').slice(0, 20),
+          ack: message.ack === true
+        };
+        peerAckSupported = peerInfo.ack;
         emit('peer-info', peerInfo);
         return;
       }
 
+      if (message.t === 'ack' || message.t === 'nack') {
+        const id = String(message.id || '');
+        const waiter = ackWaiters.get(id);
+        if (!waiter) return;
+        ackWaiters.delete(id);
+        if (message.t === 'ack') {
+          waiter.resolve();
+        } else {
+          const errText = String(message.error || '对方保存文件失败');
+          if (id === activeSendId) remoteSendError = errText;
+          waiter.reject(new Error(errText));
+        }
+        return;
+      }
+
       if (message.t === 'fs') {
+        const id = String(message.id || '');
+        const size = Number(message.size);
+        if (!id || !Number.isFinite(size) || size < 0 || Math.floor(size) !== size) {
+          if (id) sendControl({ t: 'nack', id: id, error: '文件参数无效' });
+          notice('warn', '收到无效的文件描述，已拒绝');
+          return;
+        }
+        if (current) abortCurrent(false);
+
         const meta = {
-          id: message.id,
-          name: message.name || 'file',
-          size: Number(message.size) || 0,
-          mime: message.mime || '',
-          rel: message.rel || ''
+          id: id,
+          name: String(message.name || 'file').slice(0, 255),
+          size: size,
+          mime: String(message.mime || '').slice(0, 120),
+          rel: String(message.rel || '').slice(0, 500)
         };
-        const target = { id: meta.id, name: meta.name, size: meta.size, received: 0, sink: null };
+        const target = { id: meta.id, name: meta.name, size: meta.size, received: 0, sink: null, started: false, finished: false };
         current = target;
-        recvChain = recvChain.then(function () {
-          if (current !== target) return Promise.resolve();
-          return global.CDPlatform.createSink(meta).then(function (sink) {
-            if (current !== target) {
-              return sink.abort();
-            }
-            target.sink = sink;
-            emit('recv-start', { id: meta.id, name: meta.name, size: meta.size });
-          });
-        }).catch(function (error) {
-          notice('error', '无法创建接收文件：' + (error && error.message ? error.message : '未知错误'));
-          abortCurrent();
-        });
+
+        let sink;
+        try {
+          sink = await global.CDPlatform.createSink(meta);
+        } catch (error) {
+          if (current === target) current = null;
+          target.finished = true;
+          const errMsg = '无法创建接收文件：' + (error && error.message ? error.message : '未知错误');
+          notice('error', errMsg);
+          sendControl({ t: 'nack', id: target.id, error: errMsg });
+          return;
+        }
+
+        if (current !== target || destroyed || target.finished) {
+          try { await sink.abort(); } catch { /* 忽略 */ }
+          return;
+        }
+        target.sink = sink;
+        target.started = true;
+        emit('recv-start', { id: meta.id, name: meta.name, size: meta.size });
         return;
       }
 
       if (message.t === 'fe') {
-        const id = message.id;
         const target = current;
-        if (!target || target.id !== id) return;
-        recvChain = recvChain.then(function () {
-          if (current !== target) return Promise.resolve();
-          current = null;
-          if (!target.sink) return Promise.resolve();
-          return Promise.resolve(target.sink.close()).then(function (result) {
-            emit('recv-end', {
-              id: target.id,
-              name: target.name,
-              size: target.received,
-              path: (result && result.path) || '',
-              ok: true
-            });
-          });
-        }).catch(function (error) {
-          emit('recv-end', { id: target.id, name: target.name, size: target.received, path: '', ok: false, error: error && error.message });
-        });
+        if (!target || target.id !== String(message.id || '')) return;
+        current = null;
+        if (target.received !== target.size) {
+          const errMsg = '文件不完整：已收 ' + target.received + ' / 应为 ' + target.size;
+          await finishFailedTarget(target, errMsg);
+          return;
+        }
+        try {
+          const result = await target.sink.close();
+          if (result && result.error) throw new Error(result.error);
+          target.finished = true;
+          emit('recv-end', { id: target.id, name: target.name, size: target.size, path: (result && result.path) || '', ok: true });
+          sendControl({ t: 'ack', id: target.id });
+        } catch (error) {
+          const errMsg = (error && error.message) || '保存文件失败';
+          await finishFailedTarget(target, errMsg, true);
+        }
         return;
       }
 
       if (message.t === 'cxl') {
-        abortCurrent(true);
+        abortCurrent(false);
         notice('warn', '对方取消了发送');
         return;
       }
@@ -619,51 +935,84 @@
       }
     }
 
+    async function finishFailedTarget(target, message, skipAbort) {
+      current = null;
+      target.finished = true;
+      void skipAbort;
+      if (target.sink) {
+        try { await target.sink.abort(); } catch { /* 忽略 */ }
+      }
+      if (target.started) {
+        emit('recv-end', { id: target.id, name: target.name, size: target.received, path: '', ok: false, error: message });
+      }
+      sendControl({ t: 'nack', id: target.id, error: message });
+      notice('error', message);
+    }
+
+    async function failCurrent(message) {
+      const target = current;
+      current = null;
+      if (!target || target.finished) return;
+      await finishFailedTarget(target, message);
+    }
+
     function abortCurrent(silent) {
       const target = current;
       current = null;
       if (!target) return;
+      target.finished = true;
       if (target.sink) {
         Promise.resolve(target.sink.abort()).catch(function () {});
       }
-      if (!silent) emit('recv-abort', { id: target.id, name: target.name });
+      /* createSink 尚未返回时，fs 分支会在 await 后检测 current 变化并自行 abort */
+      if (!silent && target.started) emit('recv-abort', { id: target.id, name: target.name });
     }
 
-    function waitForBuffer() {
-      const channel = conn && conn.dataChannel;
+    function rejectAckWaiters(error) {
+      const list = Array.from(ackWaiters.values());
+      ackWaiters.clear();
+      list.forEach(function (item) {
+        try { item.reject(error); } catch { /* 忽略 */ }
+      });
+    }
+
+    /* ------------------------------------------------------------ 发送 */
+
+    function waitForBuffer(sourceConn) {
+      const channel = sourceConn && sourceConn.dataChannel;
       if (!channel) return Promise.resolve();
       if (channel.bufferedAmount < HIGH_WATER) return Promise.resolve();
 
-      const low = LOW_WATER;
-      try {
-        channel.bufferedAmountLowThreshold = low;
-      } catch {
-        /* 部分实现只读 */
-      }
+      try { channel.bufferedAmountLowThreshold = LOW_WATER; } catch { /* 部分实现只读 */ }
 
       return new Promise(function (resolve) {
         let done = false;
         const finish = function () {
           if (done) return;
           done = true;
-          try {
-            channel.removeEventListener('bufferedamountlow', finish);
-          } catch {
-            /* 忽略 */
-          }
+          try { channel.removeEventListener('bufferedamountlow', finish); } catch { /* 忽略 */ }
           clearInterval(poll);
           clearTimeout(timer);
           resolve();
         };
         const poll = setInterval(function () {
-          if (!channel || channel.bufferedAmount <= low) finish();
-        }, 60);
-        const timer = setTimeout(finish, 30000);
-        try {
-          channel.addEventListener('bufferedamountlow', finish);
-        } catch {
-          /* 忽略 */
-        }
+          if (cancelRequested || !sourceConn.open || conn !== sourceConn || channel.bufferedAmount <= LOW_WATER) finish();
+        }, 50);
+        const timer = setTimeout(finish, 15000);
+        try { channel.addEventListener('bufferedamountlow', finish); } catch { /* 忽略 */ }
+      });
+    }
+
+    function waitForAck(id) {
+      return new Promise(function (resolve, reject) {
+        const timer = setTimeout(function () {
+          ackWaiters.delete(id);
+          reject(new Error('等待对方保存确认超时'));
+        }, ACK_TIMEOUT);
+        ackWaiters.set(id, {
+          resolve: function () { clearTimeout(timer); resolve(); },
+          reject: function (err) { clearTimeout(timer); reject(err); }
+        });
       });
     }
 
@@ -680,23 +1029,29 @@
       activeBatch = (items || []).filter(function (item) { return item && item.file; });
       if (!activeBatch.length) return false;
 
+      const sourceConn = conn;
       sending = true;
       cancelRequested = false;
+      remoteSendError = '';
       queueCursor = 0;
-      emit('send-batch-start', { total: activeBatch.reduce(function (sum, item) { return sum + (item.file.size || 0); }, 0), count: activeBatch.length });
+      emit('send-batch-start', {
+        total: activeBatch.reduce(function (sum, item) { return sum + (item.file.size || 0); }, 0),
+        count: activeBatch.length
+      });
 
       try {
         for (queueCursor = 0; queueCursor < activeBatch.length; queueCursor += 1) {
           if (cancelRequested) throw new Error('已取消');
-          if (!conn || !conn.open) throw new Error('连接已断开');
+          if (remoteSendError) throw new Error(remoteSendError);
+          if (conn !== sourceConn || !sourceConn.open) throw new Error('连接已断开');
 
           const item = activeBatch[queueCursor];
           const file = item.file;
-          const size = file.size;
+          const size = Number(file.size) || 0;
           activeSendId = item.id;
           emit('send-start', { id: item.id, name: item.name, size: size });
 
-          conn.send(JSON.stringify({
+          sourceConn.send(JSON.stringify({
             t: 'fs',
             id: item.id,
             name: item.name,
@@ -708,66 +1063,99 @@
           let sent = 0;
           while (sent < size) {
             if (cancelRequested) throw new Error('已取消');
+            if (remoteSendError) throw new Error(remoteSendError);
+            await waitForBuffer(sourceConn);
+            if (cancelRequested) throw new Error('已取消');
+            if (conn !== sourceConn || !sourceConn.open) throw new Error('连接已断开');
+
             const end = Math.min(sent + CHUNK_SIZE, size);
             const buffer = await file.slice(sent, end).arrayBuffer();
-            await waitForBuffer();
-            if (!conn || !conn.open) throw new Error('连接已断开');
-            conn.send(buffer);
+            if (cancelRequested) throw new Error('已取消');
+            if (conn !== sourceConn || !sourceConn.open) throw new Error('连接已断开');
+            sourceConn.send(buffer);
             sent += buffer.byteLength;
             emit('send-progress', { id: item.id, sent: sent, size: size });
           }
 
-          conn.send(JSON.stringify({ t: 'fe', id: item.id }));
+          sourceConn.send(JSON.stringify({ t: 'fe', id: item.id }));
+          /* 新版对端确认落盘后再标记成功；旧版未声明 ACK 能力时兼容直发 */
+          if (peerAckSupported) await waitForAck(item.id);
+          if (remoteSendError) throw new Error(remoteSendError);
+
           emit('send-end', { id: item.id, ok: true });
           activeSendId = null;
         }
 
-        if (conn && conn.open) conn.send(JSON.stringify({ t: 'done' }));
+        if (conn === sourceConn && sourceConn.open) sourceConn.send(JSON.stringify({ t: 'done' }));
         emit('send-batch-end', { ok: true });
         return true;
       } catch (error) {
-        const message = error && error.message ? error.message : '发送失败';
-        if (activeSendId) emit('send-end', { id: activeSendId, ok: false, error: message });
-        try {
-          if (conn && conn.open) conn.send(JSON.stringify({ t: 'cxl' }));
-        } catch {
-          /* 忽略 */
+        const cancelled = cancelRequested || (error && error.message === '已取消');
+        const message = cancelled ? '已取消' : (error && error.message ? error.message : '发送失败');
+        if (activeSendId) {
+          emit('send-end', { id: activeSendId, ok: false, cancelled: cancelled, error: message });
         }
-        emit('send-batch-end', { ok: false, error: message });
+        if (conn === sourceConn && sourceConn.open) {
+          try { sourceConn.send(JSON.stringify({ t: 'cxl' })); } catch { /* 忽略 */ }
+        }
+        emit('send-batch-end', { ok: false, cancelled: cancelled, error: cancelled ? '' : message });
         return false;
       } finally {
         sending = false;
         activeSendId = null;
+        cancelRequested = false;
       }
     }
 
     function cancelSend() {
       if (!sending) return false;
       cancelRequested = true;
+      rejectAckWaiters(new Error('已取消'));
       return true;
     }
 
     function disconnect() {
-      if (conn) {
-        try {
-          conn.close();
-        } catch {
-          /* 忽略 */
-        }
-        conn = null;
+      if (destroyed) return;
+      cancelOutgoingPlan();
+      rejectAckWaiters(new Error('连接已断开'));
+
+      const active = conn;
+      conn = null;
+      if (active) {
+        try { active.close(); } catch { /* 忽略 */ }
       }
+      /* guest 关闭残留套接字；host 只关当前会话，保持 relayHost 在线可继续接客 */
+      guestLinks.forEach(function (link) {
+        try { link.close(); } catch { /* 忽略 */ }
+      });
+
       peerInfo = null;
-      abortCurrent();
+      peerAckSupported = false;
+      abortCurrent(false);
       status((peer && peer.open) || relayHost ? 'ready' : 'boot', '已断开');
-      emit('disconnected', {});
+      emitDisconnected();
     }
 
     function destroy() {
+      if (destroyed) return;
       destroyed = true;
       if (retryTimer) clearTimeout(retryTimer);
-      if (rehostTimer) clearTimeout(rehostTimer);
-      if (relayFallbackTimer) clearTimeout(relayFallbackTimer);
+      retryTimer = null;
+      cancelOutgoingPlan();
+      closeRelayHost();
+      rejectAckWaiters(new Error('已关闭'));
       abortCurrent(true);
+
+      const active = conn;
+      conn = null;
+      if (active) {
+        try { active.close(); } catch { /* 忽略 */ }
+      }
+      guestLinks.forEach(function (link) {
+        try { link.close(); } catch { /* 忽略 */ }
+      });
+      guestLinks.clear();
+
       try {
         if (peer) {
           peer.removeAllListeners();
@@ -776,20 +1164,7 @@
       } catch {
         /* 忽略 */
       }
-      try {
-        if (relayHost) relayHost.close();
-      } catch {
-        /* 忽略 */
-      }
-      try {
-        if (relayGuest) relayGuest.close();
-      } catch {
-        /* 忽略 */
-      }
-      relayHost = null;
-      relayGuest = null;
       peer = null;
-      conn = null;
     }
 
     return {

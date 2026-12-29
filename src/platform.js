@@ -5,6 +5,7 @@
   const bridge = global.crossdrop;
   const IS_DESKTOP = !!(bridge && bridge.isDesktop);
   const LS_KEY = 'crossdrop.settings.v1';
+  const APP_VERSION = '1.0.2';
 
   let settings = {};
   let info = {};
@@ -48,7 +49,7 @@
         saveDir: desktopInfo.saveDir
       };
     } else {
-      info = { desktop: false, platform: detectPlatform(), version: '1.0.1', saveDir: '浏览器默认下载目录' };
+      info = { desktop: false, platform: detectPlatform(), version: APP_VERSION, saveDir: '浏览器默认下载目录' };
       try {
         settings = Object.assign(webDefaults(), JSON.parse(localStorage.getItem(LS_KEY) || '{}'));
       } catch {
@@ -73,31 +74,35 @@
         /* 隐私模式下写入失败，本次会话仍生效 */
       }
     }
+    if (patch && patch.saveDir) info.saveDir = settings.saveDir;
     return settings;
   }
 
+  /* 只弹出目录选择框并返回路径，不立即写设置；由调用方决定何时保存 */
   async function pickSaveDir() {
     if (!IS_DESKTOP) return null;
-    const dir = await bridge.pickSaveDir();
-    if (dir) {
-      settings.saveDir = dir;
-      info.saveDir = dir;
-    }
-    return dir;
+    return bridge.pickSaveDir();
   }
 
   async function createSink(meta) {
     if (IS_DESKTOP) {
       const session = await bridge.recvBegin({ name: meta.name, size: meta.size, rel: meta.rel || '' });
+      let ended = false;
       return {
         async write(bytes) {
-          await bridge.recvChunk(session.id, bytes);
+          if (ended) return;
+          const ok = await bridge.recvChunk(session.id, bytes);
+          if (ok === false) throw new Error('接收会话已关闭，无法继续写入');
         },
         async close() {
-          await bridge.recvEnd(session.id);
-          return { path: session.path };
+          if (ended) return { path: session.path };
+          ended = true;
+          const result = await bridge.recvEnd(session.id);
+          if (result && result.error) throw new Error(result.error);
+          return { path: (result && result.path) || session.path };
         },
         async abort() {
+          ended = true;
           try {
             await bridge.recvAbort(session.id);
           } catch {
@@ -109,11 +114,14 @@
 
     const parts = [];
     const name = meta.name || 'file';
+    let ended = false;
     return {
       async write(bytes) {
-        parts.push(bytes);
+        if (!ended) parts.push(bytes);
       },
       async close() {
+        if (ended) return { path: '浏览器下载：' + name };
+        ended = true;
         const blob = new Blob(parts, { type: 'application/octet-stream' });
         parts.length = 0;
         const url = URL.createObjectURL(blob);
@@ -124,10 +132,11 @@
         document.body.appendChild(link);
         link.click();
         link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 180000);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 180000);
         return { path: '浏览器下载：' + name };
       },
       async abort() {
+        ended = true;
         parts.length = 0;
       }
     };
@@ -162,15 +171,15 @@
 
   global.CDPlatform = {
     isDesktop: IS_DESKTOP,
-    init,
-    getSettings,
-    saveSettings,
-    pickSaveDir,
-    createSink,
-    openInFolder,
-    openPath,
-    formatBytes,
-    formatSpeed,
-    info: () => info
+    init: init,
+    getSettings: getSettings,
+    saveSettings: saveSettings,
+    pickSaveDir: pickSaveDir,
+    createSink: createSink,
+    openInFolder: openInFolder,
+    openPath: openPath,
+    formatBytes: formatBytes,
+    formatSpeed: formatSpeed,
+    info: function () { return info; }
   };
 })(window);

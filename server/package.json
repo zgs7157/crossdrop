@@ -1,6 +1,6 @@
 {
   "name": "crossdrop-server",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "CrossDrop 自建服务：信令 + 中继二合一",
   "license": "MIT",

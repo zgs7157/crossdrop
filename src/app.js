@@ -4,6 +4,7 @@
 
   const P = window.CDPlatform;
   const REPO_URL = 'https://github.com/zgs7157/crossdrop';
+  const RELEASES_URL = REPO_URL + '/releases/latest';
   const WEB_URL = 'https://zgs7157.github.io/crossdrop/';
 
   const el = function (id) { return document.getElementById(id); };
@@ -29,6 +30,7 @@
     recv: [],
     seq: 0,
     speed: {},
+    peerName: '',
     pendingRender: new Set(),
     rafId: 0,
     recvBytes: 0,
@@ -222,7 +224,7 @@
   }
 
   function updateRecvRow(id) {
-    const item = state.recv.filter(function (entry) { return entry.id === id; })[0];
+    const item = findRecvItem(id);
     const row = document.querySelector('#recvList .queue-item[data-id="' + id + '"]');
     if (!item || !row) return;
     row.dataset.state = item.state;
@@ -236,7 +238,8 @@
     } else if (item.state === 'done') {
       status.textContent = '已保存 · ' + P.formatBytes(item.received);
     } else if (item.state === 'aborted') {
-      status.textContent = '已中断';
+      status.textContent = item.error || '已中断';
+      status.title = item.error || '';
     }
   }
 
@@ -292,42 +295,57 @@
     return '网页版 · ' + state.info.platform;
   }
 
+  function findRecvItem(id) {
+    for (let i = 0; i < state.recv.length; i += 1) {
+      if (state.recv[i].id === id && state.recv[i].state === 'receiving') return state.recv[i];
+    }
+    return state.recv.filter(function (entry) { return entry.id === id; })[0] || null;
+  }
+
+  function resetConnectionUI() {
+    state.connected = false;
+    state.peerName = '';
+    el('sessionBar').hidden = true;
+    el('btnConnect').disabled = false;
+    el('transportText').textContent = 'P2P 直连';
+  }
+
   function handleEvent(type, payload) {
     switch (type) {
-      case 'status':
-        setStatus(payload.state === 'connected' ? 'connected' : payload.state === 'error' ? 'error' : payload.state === 'boot' ? 'boot' : 'ready', payload.message);
+      case 'status': {
+        const map = { connected: 'connected', error: 'error', boot: 'boot', ready: 'ready', busy: 'busy' };
+        setStatus(map[payload.state] || 'ready', payload.message);
         if (payload.state !== 'connected' && !state.connected) {
           el('sessionBar').hidden = true;
         }
         break;
+      }
       case 'code':
         el('myCode').textContent = payload.display;
         el('myCodeHint').textContent = '已就绪';
         break;
       case 'connecting':
-        setStatus('busy', '正在连接 ' + payload.target + '…');
+        setStatus('busy', '正在连接 ' + (payload.display || payload.target) + '…');
         break;
       case 'connected':
         state.connected = true;
         el('sessionBar').hidden = false;
-        el('sessionText').textContent = '已建立加密通道 · 等待传输';
+        el('sessionText').textContent = '已连接 · 等待对方信息';
         el('transportText').textContent = '协商中';
         setStatus('connected', '已连接');
         el('btnConnect').disabled = true;
         break;
       case 'peer-info':
-        el('sessionText').textContent = '已连接 · ' + payload.name;
+        state.peerName = String(payload.name || '对方设备').slice(0, 80);
+        el('sessionText').textContent = '已连接 · ' + state.peerName;
         break;
       case 'transport':
         el('transportText').textContent = payload.kind === 'relay'
           ? '经自建中继转发'
-          : payload.relay ? '经中继转发' : '点对点直连';
+          : payload.relay ? '经 TURN 中继转发' : '点对点直连';
         break;
       case 'disconnected':
-        state.connected = false;
-        el('sessionBar').hidden = true;
-        el('btnConnect').disabled = false;
-        el('transportText').textContent = 'P2P 直连';
+        resetConnectionUI();
         break;
       case 'notice':
         toast(payload.message, payload.level);
@@ -368,18 +386,26 @@
       case 'send-end': {
         const item = findQueueItem(payload.id);
         if (item) {
-          item.state = payload.ok ? 'done' : 'error';
-          item.error = payload.error || '';
-          if (payload.ok) item.sent = item.size;
+          if (payload.cancelled) {
+            item.state = 'pending';
+            item.sent = 0;
+            item.error = '';
+          } else {
+            item.state = payload.ok ? 'done' : 'error';
+            item.error = payload.error || '';
+            if (payload.ok) item.sent = item.size;
+          }
           scheduleRender(payload.id);
         }
         break;
       }
       case 'send-batch-end':
         state.sending = false;
-        if (payload.ok === false && payload.error) toast(payload.error, 'warn');
+        if (payload.cancelled) toast('已取消发送', 'info');
+        else if (payload.ok === false && payload.error) toast(payload.error, 'warn');
         else if (payload.ok) toast('发送完成');
         updateTotals();
+        renderQueue();
         break;
       case 'recv-start': {
         const item = {
@@ -388,6 +414,7 @@
           size: payload.size,
           received: 0,
           speed: 0,
+          error: '',
           lastTime: performance.now(),
           lastBytes: 0,
           state: 'receiving',
@@ -398,8 +425,8 @@
         break;
       }
       case 'recv-progress': {
-        const item = state.recv.filter(function (entry) { return entry.id === payload.id; })[0];
-        if (!item) break;
+        const item = findRecvItem(payload.id);
+        if (!item || item.state !== 'receiving') break;
         const now = performance.now();
         const deltaBytes = payload.received - item.lastBytes;
         const deltaTime = now - (item.lastTime || now);
@@ -414,21 +441,25 @@
         break;
       }
       case 'recv-end': {
-        const item = state.recv.filter(function (entry) { return entry.id === payload.id; })[0];
-        if (!item) break;
+        const item = findRecvItem(payload.id);
+        if (!item || item.state !== 'receiving') break;
         item.state = payload.ok ? 'done' : 'aborted';
-        item.received = payload.size || item.received;
+        item.error = payload.error || '';
+        item.received = typeof payload.size === 'number' ? payload.size : item.received;
         item.path = payload.path || '';
-        state.recvBytes += item.received;
-        state.recvCount += 1;
+        if (payload.ok) {
+          state.recvBytes += item.received;
+          state.recvCount += 1;
+        }
         renderRecv();
         if (payload.ok) toast('已接收：' + item.name);
         break;
       }
       case 'recv-abort': {
-        const item = state.recv.filter(function (entry) { return entry.id === payload.id; })[0];
-        if (item) {
+        const item = findRecvItem(payload.id);
+        if (item && item.state === 'receiving') {
           item.state = 'aborted';
+          item.error = '连接已中断';
           renderRecv();
         }
         break;
@@ -449,12 +480,23 @@
 
   function startEngine() {
     if (state.engine) state.engine.destroy();
+    /* 防止旧引擎销毁未触发 disconnected 导致按钮/sessionBar 卡在已连接状态 */
+    resetConnectionUI();
+    if (state.sending) {
+      state.sending = false;
+      state.queue.forEach(function (item) {
+        if (item.state === 'sending') { item.state = 'pending'; item.sent = 0; }
+      });
+    }
+    el('myCode').textContent = '········';
+    el('myCodeHint').textContent = '正在分配…';
     state.engine = window.CDTransfer.create({
       getConfig: buildConfig,
       name: deviceName,
       onEvent: handleEvent
     });
     state.engine.start();
+    renderQueue();
   }
 
   /* ------------------------------------------------------------ 拖拽与选择 */
@@ -542,8 +584,19 @@
     el('saveDirField').hidden = !state.info.desktop;
   }
 
+  function updateSavePathUI() {
+    const text = state.settings.saveDir || (state.info.desktop ? '—' : '浏览器默认下载目录');
+    el('savePath').textContent = text;
+    el('savePath').title = text;
+  }
+
   async function saveSettingsFromForm() {
+    if (state.sending) {
+      toast('正在发送文件，请先取消或等待完成后再修改设置', 'warn');
+      return;
+    }
     const patch = {
+      saveDir: el('inpSaveDir').value || state.settings.saveDir,
       signalMode: el('inpSignalMode').value,
       signalHost: el('inpSignalHost').value.trim(),
       signalPort: Number(el('inpSignalPort').value) || 443,
@@ -557,8 +610,14 @@
       relayToken: el('inpRelayToken').value.trim(),
       linkMode: el('inpLinkMode').value
     };
-    state.settings = await P.saveSettings(patch);
+    try {
+      state.settings = await P.saveSettings(patch);
+    } catch (error) {
+      toast('保存设置失败：' + (error && error.message ? error.message : '未知错误'), 'error');
+      return;
+    }
     el('settingsDialog').close();
+    updateSavePathUI();
     toast('设置已保存，正在重新连接');
     startEngine();
   }
@@ -692,25 +751,29 @@
 
     el('btnSaveSettings').addEventListener('click', saveSettingsFromForm);
     el('btnChangeSaveDir').addEventListener('click', async function () {
-      const dir = await P.pickSaveDir();
-      if (dir) {
-        el('inpSaveDir').value = dir;
-        el('savePath').textContent = dir;
-        el('savePath').title = dir;
+      try {
+        const dir = await P.pickSaveDir();
+        if (dir) el('inpSaveDir').value = dir;
+      } catch (error) {
+        toast('选择目录失败：' + (error && error.message ? error.message : '未知错误'), 'error');
       }
     });
     el('btnSaveDir').addEventListener('click', async function () {
-      const dir = await P.pickSaveDir();
-      if (dir) {
-        el('savePath').textContent = dir;
-        el('savePath').title = dir;
-        toast('接收目录已更新');
+      try {
+        const dir = await P.pickSaveDir();
+        if (dir) {
+          state.settings = await P.saveSettings({ saveDir: dir });
+          updateSavePathUI();
+          toast('接收目录已更新');
+        }
+      } catch (error) {
+        toast('更改目录失败：' + (error && error.message ? error.message : '未知错误'), 'error');
       }
     });
 
     el('btnOpenWebLink').addEventListener('click', async function () {
       if (!state.info.desktop) {
-        window.open(REPO_URL, '_blank', 'noopener');
+        window.open(RELEASES_URL, '_blank', 'noopener');
         return;
       }
       try {
@@ -763,6 +826,9 @@
     send: function () { el('btnSend').click(); },
     isSending: function () { return state.sending; },
     connect: function (code) { return state.engine.connect(code); },
+    disconnect: function () { state.engine.disconnect(); },
+    cancel: function () { return state.engine.cancelSend(); },
+    saveDir: function () { return state.settings.saveDir; },
     queue: function () {
       return state.queue.map(function (item) {
         return { id: item.id, name: item.name, size: item.size, state: item.state, sent: item.sent };

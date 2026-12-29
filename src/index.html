@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss: http: https:; font-src 'self'; object-src 'none'; base-uri 'self'">
 <title>CrossDrop 跨网快传</title>
 <meta name="description" content="跨局域网、跨地区的点对点文件互传工具">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230FA98E'/%3E%3Cpath d='M18 32h20M32 24l8 8-8 8' stroke='white' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='32' r='4' fill='%23C9F2E7'/%3E%3Ccircle cx='46' cy='32' r='6' fill='white' opacity='.9'/%3E%3C/svg%3E">
@@ -140,7 +141,7 @@
   </main>
 
   <footer class="footer">
-    <span>点对点加密通道 · 文件不经过第三方服务器</span>
+      <span>支持点对点直连 · 也可使用自建服务中继</span>
     <button class="link-btn" id="btnOpenWebLink" hidden>在手机浏览器打开</button>
   </footer>
 </div>
@@ -253,81 +254,6 @@
 <script src="relay-link.js"></script>
 <script src="transfer.js"></script>
 <script src="app.js"></script>
-
-<!-- 访问统计：填入 Cloudflare Web Analytics 的 token 后自动生效，留空则完全不加载 -->
-<script>
-(function(){
-  var CF_TOKEN = "9b53cad0095b46e289840c5963dbe399";
-  if (!CF_TOKEN) return;
-  var s = document.createElement('script');
-  s.defer = true;
-  s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
-  s.setAttribute('data-cf-beacon', '{"token":"' + CF_TOKEN + '"}');
-  document.head.appendChild(s);
-})();
-</script>
-<!-- 地名规范化规则：第三方 API 返回或页面渲染中的 TW / Taiwan / 台湾 等统一标注为 Taiwan, China -->
-<script>
-(function () {
-  "use strict";
-  var LABEL = "Taiwan, China";
-
-  function normalizeRegion(text) {
-    if (text == null) return text;
-    return String(text).replace(/中国台湾|台湾|\btaiwan\b|\btw\b/gi, LABEL);
-  }
-  // 供页面内其他脚本在调用第三方 API 拿到地区字段后调用
-  window.__normalizeRegion = normalizeRegion;
-
-  function walk(node) {
-    if (node.nodeType === 3) {
-      var raw = node.nodeValue;
-      var fixed = normalizeRegion(raw);
-      if (fixed !== raw) node.nodeValue = fixed;
-      return;
-    }
-    if (node.nodeType !== 1) return;
-    var tag = node.tagName;
-    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEMPLATE") return;
-    var kids = node.childNodes;
-    for (var i = 0; i < kids.length; i++) walk(kids[i]);
-  }
-
-  function apply() { if (document.body) walk(document.body); }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", apply);
-  } else {
-    apply();
-  }
-
-  var mo = new MutationObserver(function (records) {
-    for (var r = 0; r < records.length; r++) {
-      var added = records[r].addedNodes;
-      for (var i = 0; i < added.length; i++) walk(added[i]);
-    }
-  });
-  mo.observe(document.documentElement, { childList: true, subtree: true });
-})();
-</script>
-<!-- 自建访问统计：收集端 -->
-<script>
-(function(){
-  var ENDPOINT = "https://traffic-stats-5dv.pages.dev/collect";
-  function sid(){
-    try{
-      var id = localStorage.getItem("ts-vid");
-      if(!id){ id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())+Math.random()); localStorage.setItem("ts-vid", id); }
-      return id;
-    }catch(e){ return "anon"; }
-  }
-  function send(){
-    var data = { site: location.hostname, path: location.pathname, referrer: document.referrer || "", visitor_id: sid() };
-    if(navigator.sendBeacon){ navigator.sendBeacon(ENDPOINT, new Blob([JSON.stringify(data)], {type:"application/json"})); }
-    else { fetch(ENDPOINT, {method:"POST", body: JSON.stringify(data), keepalive:true}); }
-  }
-  if(document.readyState === "loading"){ document.addEventListener("DOMContentLoaded", send); } else { send(); }
-})();
-</script>
+<script src="web-extras.js"></script>
 </body>
 </html>

@@ -4,14 +4,16 @@ const { app, BrowserWindow, ipcMain, shell, dialog, Menu, nativeImage } = requir
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
-const crypto = require('node:crypto');
+const { createReceiver } = require('./receiver');
 
 const APP_DIR = path.join(__dirname, '..');
-const IS_DEV = !app.isPackaged;
-
 let mainWindow = null;
 let settings = null;
-const receiveSessions = new Map();
+let quitting = false;
+
+const receiver = createReceiver({
+  getRootDir: () => (settings && settings.saveDir) || path.join(app.getPath('downloads'), 'CrossDrop')
+});
 
 /* ---------------------------------------------------------------- 设置存储 */
 
@@ -38,140 +40,56 @@ function defaultSettings() {
   };
 }
 
+function sanitizePatch(patch) {
+  if (!patch || typeof patch !== 'object') return {};
+  const allowed = Object.keys(defaultSettings());
+  const out = {};
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(patch, key)) out[key] = patch[key];
+  }
+  if (out.signalMode && !['cloud', 'custom'].includes(out.signalMode)) delete out.signalMode;
+  if (out.linkMode && !['auto', 'relay', 'peer'].includes(out.linkMode)) delete out.linkMode;
+  if (out.signalPort !== undefined) {
+    const p = Number(out.signalPort);
+    out.signalPort = Number.isInteger(p) && p > 0 && p <= 65535 ? p : 443;
+  }
+  for (const key of ['saveDir', 'signalHost', 'signalPath', 'turnUrl', 'turnUser', 'turnSecret', 'relayUrl', 'relayToken', 'signalKey']) {
+    if (out[key] !== undefined) out[key] = String(out[key]);
+  }
+  if (out.saveDir && !path.isAbsolute(out.saveDir)) delete out.saveDir;
+  return out;
+}
+
 function loadSettings() {
   const base = defaultSettings();
   try {
     const raw = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    settings = Object.assign(base, raw && typeof raw === 'object' ? raw : {});
+    settings = Object.assign(base, raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {});
   } catch {
     settings = base;
   }
-  if (!settings.saveDir) {
+  settings = Object.assign(base, sanitizePatch(settings));
+  if (!settings.saveDir || !path.isAbsolute(settings.saveDir)) {
     settings.saveDir = path.join(app.getPath('downloads'), 'CrossDrop');
   }
   return settings;
 }
 
 async function persistSettings(patch) {
-  if (patch && typeof patch === 'object') {
-    settings = Object.assign(settings, patch);
-  }
+  if (!settings) loadSettings();
+  const clean = sanitizePatch(patch);
+  settings = Object.assign({}, settings, clean);
   await fsp.mkdir(path.dirname(settingsFile()), { recursive: true });
   await fsp.writeFile(settingsFile(), JSON.stringify(settings, null, 2), 'utf8');
   return settings;
 }
 
-/* ------------------------------------------------------------ 接收文件落盘 */
+/* ------------------------------------------------------------ 接收文件落盘 IPC */
 
-function sanitizeName(name) {
-  const base = String(name || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
-  const cleaned = base.replace(/^\.+/, '').slice(0, 180);
-  return cleaned || 'file';
-}
-
-function sanitizeSegments(rel) {
-  return String(rel || '')
-    .split(/[\\/]+/)
-    .map(function (segment) {
-      return segment.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
-    })
-    .filter(function (segment) {
-      return segment && segment !== '.' && segment !== '..';
-    })
-    .slice(0, 8);
-}
-
-async function uniqueTarget(dir, name) {
-  const ext = path.extname(name);
-  const stem = path.basename(name, ext);
-  let candidate = path.join(dir, name);
-  let index = 1;
-  while (true) {
-    try {
-      await fsp.access(candidate);
-      candidate = path.join(dir, `${stem} (${index})${ext}`);
-      index += 1;
-    } catch {
-      return candidate;
-    }
-  }
-}
-
-ipcMain.handle('recv:begin', async (_event, payload) => {
-  const root = path.resolve(settings && settings.saveDir ? settings.saveDir : app.getPath('downloads'));
-  const segments = sanitizeSegments(payload && payload.rel);
-  let dir = path.resolve.apply(path, [root].concat(segments));
-  if (dir !== root && !dir.startsWith(root + path.sep)) {
-    dir = root;
-  }
-  await fsp.mkdir(dir, { recursive: true });
-  const name = sanitizeName(payload && payload.name);
-  const target = await uniqueTarget(dir, name);
-  const handle = await fsp.open(target, 'w');
-  const id = crypto.randomUUID();
-  receiveSessions.set(id, {
-    handle,
-    target,
-    chain: Promise.resolve(),
-    written: 0,
-    closed: false
-  });
-  return { id, path: target };
-});
-
-ipcMain.handle('recv:chunk', async (_event, payload) => {
-  const session = receiveSessions.get(payload && payload.id);
-  if (!session || session.closed) return false;
-  const data = payload.data;
-  const buffer = Buffer.isBuffer(data)
-    ? data
-    : Buffer.from(data.buffer ? data.buffer : data, data.byteOffset || 0, data.byteLength || data.length);
-  session.chain = session.chain.then(async () => {
-    if (session.closed) return;
-    await session.handle.write(buffer, 0, buffer.length);
-    session.written += buffer.length;
-  });
-  await session.chain;
-  return true;
-});
-
-ipcMain.handle('recv:end', async (_event, id) => {
-  const session = receiveSessions.get(id);
-  if (!session) return null;
-  session.closed = true;
-  try {
-    await session.chain;
-    await session.handle.close();
-    receiveSessions.delete(id);
-    return { path: session.target, size: session.written };
-  } catch (error) {
-    receiveSessions.delete(id);
-    return { path: session.target, size: session.written, error: String(error) };
-  }
-});
-
-ipcMain.handle('recv:abort', async (_event, id) => {
-  const session = receiveSessions.get(id);
-  if (!session) return false;
-  session.closed = true;
-  try {
-    await session.chain;
-  } catch {
-    /* 忽略队列中已失败的分片 */
-  }
-  try {
-    await session.handle.close();
-  } catch {
-    /* 文件已关闭 */
-  }
-  receiveSessions.delete(id);
-  try {
-    await fsp.unlink(session.target);
-  } catch {
-    /* 清理失败不阻塞流程 */
-  }
-  return true;
-});
+ipcMain.handle('recv:begin', (_event, payload) => receiver.begin(payload));
+ipcMain.handle('recv:chunk', (_event, payload) => receiver.writeChunk(payload && payload.id, payload && payload.data));
+ipcMain.handle('recv:end', (_event, id) => receiver.end(id));
+ipcMain.handle('recv:abort', (_event, id) => receiver.abort(id));
 
 /* ------------------------------------------------------------------- 窗口 */
 
@@ -201,7 +119,7 @@ function createWindow() {
 
   mainWindow = new BrowserWindow(options);
   mainWindow.loadFile(path.join(APP_DIR, 'src', 'index.html'));
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => { if (!mainWindow.isDestroyed()) mainWindow.show(); });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -231,13 +149,20 @@ if (!gotLock) {
 
   app.setAppUserModelId('com.zgs7157.crossdrop');
 
+  app.on('before-quit', (event) => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    receiver.closeAll().catch(() => {}).then(() => app.quit());
+  });
+
   app.whenReady().then(() => {
     loadSettings();
     Menu.setApplicationMenu(null);
 
     ipcMain.handle('system:info', () => ({
       platform: process.platform,
-      version: app.getVersion(),
+      version: app.isPackaged ? app.getVersion() : require('../package.json').version,
       saveDir: settings.saveDir,
       desktop: true
     }));
@@ -253,8 +178,7 @@ if (!gotLock) {
         properties: ['openDirectory', 'createDirectory']
       });
       if (result.canceled || !result.filePaths.length) return null;
-      await persistSettings({ saveDir: result.filePaths[0] });
-      return settings.saveDir;
+      return result.filePaths[0];
     });
 
     ipcMain.handle('shell:show', (_event, target) => {

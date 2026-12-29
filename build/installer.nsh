@@ -1,11 +1,22 @@
 ; CrossDrop 安装程序的自定义 NSIS 行为
 ;
-; 卸载时除了 electron-builder 默认清理的内容，还会：
-;   1) 结束可能残留的应用进程
-;   2) 清空安装目录内用户后来放入的文件
-;   3) 由临时脚本在卸载器退出后删除整个安装目录（卸载器自身正被占用，需延迟执行）
+; 1) 安装与卸载均清理旧版本遗留的桌面 / 开始菜单快捷方式（本软件不创建快捷方式）
+; 2) 卸载时结束残留进程、清空安装目录内用户后来放入的文件，并在卸载器退出后删除整个安装目录
+
+!macro CD_DELETE_LEGACY_SHORTCUTS
+  Delete "$DESKTOP\CrossDrop 跨网快传.lnk"
+  Delete "$SMPROGRAMS\CrossDrop 跨网快传.lnk"
+  Delete "$SMPROGRAMS\CrossDrop\CrossDrop 跨网快传.lnk"
+  RMDir "$SMPROGRAMS\CrossDrop"
+!macroend
+
+!macro customInstall
+  !insertmacro CD_DELETE_LEGACY_SHORTCUTS
+!macroend
 
 !macro customUnInstall
+  !insertmacro CD_DELETE_LEGACY_SHORTCUTS
+
   SetOutPath "$TEMP"
   RMDir /r "$INSTDIR\resources"
   RMDir /r "$INSTDIR\locales"
