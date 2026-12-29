@@ -8,6 +8,8 @@
 
 ![CrossDrop 待发送队列](docs/screenshot-2-queue.png)
 
+![CrossDrop 接收确认弹窗](docs/screenshot-4-confirm.png)
+
 ![设置：自建服务与连接方式](docs/screenshot-3-settings.png)
 
 ```
@@ -24,6 +26,7 @@
 - **跨网直连**：WebRTC NAT 打洞，短距离/跨省都能连；打洞失败自动转自建中继（`server/`），不再依赖公共免费 TURN。
 - **点对点加密直连**：WebRTC DataChannel 走 DTLS 加密；走自建 WebSocket 中继时为应用层帧转发（建议公网用 `wss://`），详见「连接原理与网络说明」。
 - **8 位连接码配对**：无账号、无登录，输一次码即建立会话；同一台主机同一时刻只接待一个会话，第三人连接会被提示对方正忙，不会串线。
+- **接收确认（默认开启）**：对方发来文件时先弹窗展示对方设备名、文件清单、大小与保存目录，由你点「接收」或「拒绝」（Esc 等同拒绝）；点「接收」后才开始传输数据。发送方界面会显示「等待确认（可取消）」，取消或断线时双方提示同步关闭；拒绝后文件保留在发送队列可直接重发。也可在接收面板或设置里开启「自动接收文件」免确认。
 - **桌面端任意大小文件**：边收边写入同目录 `.part` 临时文件，字节数核对一致并收到落盘确认（ACK）后才原子改名为正式文件；失败、取消、断连或退出时自动清理 `.part` 与半截句柄，不留假完成文件。
 - **多文件 / 整文件夹队列**：拖拽或选择，逐个发送，带单个与整体进度、实时速度；同名文件自动加序号，不覆盖已有文件。
 - **接收目录自定义**：默认在「下载/CrossDrop」，可随时更改（点取消不会误改配置）；收到的文件可一键打开所在文件夹。
@@ -33,7 +36,7 @@
 
 ## 安装
 
-1. 打开 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 `CrossDrop-Setup-1.0.2.exe`（Windows x64，未签名）。
+1. 打开 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 `CrossDrop-Setup-1.1.0.exe`（Windows x64，未签名）。
 2. 双击运行，选择安装路径（默认 `%LOCALAPPDATA%\Programs\CrossDrop`），点「安装」，没有下一步向导、没有捆绑项。
 3. 安装后**不会**生成桌面或开始菜单快捷方式，直接运行安装目录里的 `CrossDrop.exe` 即可（可右键「固定到任务栏」）。
 
@@ -46,7 +49,7 @@ npm install
 npm run dist      # 先由 scripts/prepare-assets.js 准备图标与前端库，再打包
 ```
 
-产物是 `dist\CrossDrop-Setup-1.0.2.exe`；服务端独立部署包用 `npm run package:server` 生成 `CrossDrop-Server-1.0.2.zip`（解压后根目录直接运行 `node index.js`）。
+产物是 `dist\CrossDrop-Setup-1.1.0.exe`；服务端独立部署包用 `npm run package:server` 生成 `CrossDrop-Server-1.1.0.zip`（解压后根目录直接运行 `node index.js`）。
 
 > 安装包未做代码签名，Windows SmartScreen 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可；源码在本仓库可自行核对、自行构建。
 
@@ -58,7 +61,7 @@ npm run dist      # 先由 scripts/prepare-assets.js 准备图标与前端库，
 2. A 端看「我的连接码」，例如 `7K3F-92QM`，把它发给对方（微信、QQ、口头都行）。
 3. B 端在「对方的连接码」输入这 8 位，输入完会自动连接。
 4. 连接成功后，A 端把文件或文件夹拖进左侧「发送」区，点「发送全部」。
-5. B 端文件实时出现在「接收」列表，收完点文件夹图标即可打开所在目录。
+5. B 端弹出「是否接收对方发来的文件？」确认框，核对文件清单后点「接收」开始传，点「拒绝」（或按 Esc）则不传；文件确认后实时出现在「接收」列表，收完点文件夹图标即可打开所在目录。
 
 **手机 ↔ 电脑**
 
@@ -168,10 +171,11 @@ scripts/          端到端测试、截图、服务端打包、图标与资源�
 
 ## 协议（文件分片）
 
-1. 控制消息走 JSON 字符串：`hello`（含 `ack` 能力位）/ `fs`(file start) / `fe`(file end) / `ack` / `nack` / `cxl` / `done`。
-2. 文件内容按 64 KB 分片以二进制发送，发送端按 `bufferedAmount` 做背压，不撑爆内存；控制与数据帧全部进入同一条严格顺序接收队列。
-3. 接收端桌面版逐片写 `.part` 临时文件；收到 `fe` 后核对实际写入字节数等于声明大小、关闭句柄成功后才原子改名为正式文件，并向支持 ACK 的发送端回 `ack`（失败回 `nack`）。旧版不支持 ACK 的对端会自动跳过等待，保持互通。
-4. 文件夹发送时附带相对路径，桌面端会按目录还原结构，并清理 Windows 非法字符与保留设备名（如 `CON`、`NUL`）。
+1. 控制消息走 JSON 字符串：`hello`（含 `ack`、`confirm` 能力位）/ `batch`（批次接收请求清单）/ `batch-res`（接收方同意或拒绝）/ `batch-close`（取消待确认请求）/ `fs`(file start) / `fe`(file end) / `ack` / `nack` / `cxl` / `done`。
+2. 双方都在 `hello` 声明 `confirm: true` 时，发送端先发送 `batch` 清单并暂停，收到接收方 `batch-res accept:true` 后才开始逐文件传输；接收方未点接收前不创建任何文件句柄。超时 120 秒未应答自动拒绝；旧版不支持 `confirm` 的对端自动跳过确认直接传输。
+3. 文件内容按 64 KB 分片以二进制发送，发送端按 `bufferedAmount` 做背压，不撑爆内存；控制与数据帧全部进入同一条严格顺序接收队列。
+4. 接收端桌面版逐片写 `.part` 临时文件；收到 `fe` 后核对实际写入字节数等于声明大小、关闭句柄成功后才原子改名为正式文件，并向支持 ACK 的发送端回 `ack`（失败回 `nack`）。旧版不支持 ACK 的对端会自动跳过等待，保持互通。
+5. 文件夹发送时附带相对路径，桌面端会按目录还原结构，并清理 Windows 非法字符与保留设备名（如 `CON`、`NUL`）。
 
 ## 已知限制
 

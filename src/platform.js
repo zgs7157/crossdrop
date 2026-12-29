@@ -5,7 +5,7 @@
   const bridge = global.crossdrop;
   const IS_DESKTOP = !!(bridge && bridge.isDesktop);
   const LS_KEY = 'crossdrop.settings.v1';
-  const APP_VERSION = '1.0.2';
+  const APP_VERSION = '1.1.0';
 
   let settings = {};
   let info = {};
@@ -26,7 +26,8 @@
       turnSecret: '',
       relayUrl: '',
       relayToken: '',
-      linkMode: 'auto'
+      linkMode: 'auto',
+      autoAccept: false
     };
   }
 

@@ -8,6 +8,7 @@ function registerTest(name, fn) {
 require('./transfer.test.js')(registerTest);
 require('./server-and-relay.test.js')(registerTest);
 require('./receiver.test.js')(registerTest);
+require('./confirm.test.js')(registerTest);
 
 (async () => {
   let failed = 0;

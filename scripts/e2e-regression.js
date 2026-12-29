@@ -63,6 +63,7 @@ async function makeWindow(tag) {
     width: 1160,
     height: 850,
     webPreferences: {
+      backgroundThrottling: false,
       preload: path.join(__dirname, '..', 'electron', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -142,7 +143,7 @@ async function run() {
     for (const [tag, w] of [['A', a], ['B', b]]) {
       const audit = await evalJs(w, '({ ts: localStorage.getItem("ts-vid"), norm: typeof window.__normalizeRegion, cfScripts: document.querySelectorAll("script[src*=cloudflareinsights]").length, version: document.getElementById("versionText").textContent })');
       log(tag + ' 脚本审计 ' + JSON.stringify(audit));
-      if (audit.ts !== null || audit.norm !== 'undefined' || audit.cfScripts !== 0 || !audit.version.includes('1.0.2')) {
+      if (audit.ts !== null || audit.norm !== 'undefined' || audit.cfScripts !== 0 || !audit.version.includes(require('../package.json').version)) {
         throw new Error(tag + ' 桌面端存在网页脚本污染或版本不对');
       }
     }
@@ -178,6 +179,20 @@ async function run() {
       CDApp.addFiles([f1,f2,f3,f4,f5,f6]);
     })()`);
     await evalJs(a, 'CDApp.send()');
+    await poll('B 首批弹出确认框且未收数据', async () => {
+      const st = await evalJs(b, '({ open: document.getElementById("recvConfirmDialog").open, bid: CDApp.pendingConfirm(), recv: CDApp.recv().length })');
+      const btnText = await evalJs(a, 'document.getElementById("btnSend").textContent');
+      return st.open && st.bid && st.recv === 0 && btnText.includes('等待确认') ? st : null;
+    }, 10000, 100);
+    await sleep(200);
+    b.show();
+    await sleep(500);
+    const shot = await b.webContents.capturePage();
+    fs.writeFileSync(path.join(__dirname, '..', 'docs', 'screenshot-4-confirm.png'), shot.toPNG());
+    b.hide();
+    log('接收确认弹窗截图已保存，点击「接收」');
+    await evalJs(b, 'document.getElementById("btnConfirmAccept").click()');
+    await poll('首批确认后弹窗关闭', () => evalJs(b, '!document.getElementById("recvConfirmDialog").open'), 5000, 100);
     await poll('首批 6 个全部发送完成', async () => {
       const q = await evalJs(a, 'CDApp.queue()');
       return q.length === 6 && q.every((x) => x.state === 'done') && !(await evalJs(a, 'CDApp.isSending()'));
@@ -211,6 +226,31 @@ async function run() {
     }
     log('首批 6 文件落盘与哈希全部通过，文件名未被篡改');
 
+    /* 1b. 界面点击「拒绝」：发送端恢复 pending、接收端零落盘零列表项，移除按钮清理 */
+    await evalJs(a, `CDApp.addFiles([new File([new Uint8Array(321).fill(7)], '拒绝-不该落盘.txt')])`);
+    await evalJs(a, 'CDApp.send()');
+    await poll('B 弹出拒绝测试确认框', () => evalJs(b, 'Boolean(document.getElementById("recvConfirmDialog").open && CDApp.pendingConfirm())'), 10000, 100);
+    const descText = await evalJs(b, 'document.getElementById("confirmDesc").textContent + "|" + document.getElementById("confirmFileList").textContent');
+    if (!descText.includes('拒绝-不该落盘.txt')) throw new Error('确认弹窗未展示待确认文件名：' + descText);
+    await evalJs(b, 'document.getElementById("btnConfirmReject").click()');
+    await poll('A 拒绝后队列恢复 pending 可重发', async () => {
+      const q = await evalJs(a, 'CDApp.queue()');
+      const item = q.find((x) => x.name === '拒绝-不该落盘.txt');
+      return item && item.state === 'pending' && !(await evalJs(a, 'CDApp.isSending()')) ? item : null;
+    }, 10000, 150);
+    await sleep(300);
+    if (await evalJs(b, 'document.getElementById("recvConfirmDialog").open')) throw new Error('拒绝后接收端确认弹窗未关闭');
+    const afterRejectRecv = await evalJs(b, 'CDApp.recv()');
+    if (afterRejectRecv.some((x) => x.name === '拒绝-不该落盘.txt')) throw new Error('拒绝后接收列表不应出现该文件');
+    if (walkFiles(OUT).some((p) => path.basename(p).includes('拒绝-不该落盘') || p.endsWith('.part'))) {
+      throw new Error('拒绝后磁盘上出现了被拒绝文件或 .part 残留');
+    }
+    await evalJs(a, `(function(){
+      const item = CDApp.queue().find(x => x.name === '拒绝-不该落盘.txt');
+      if (item) { const btn = document.querySelector('.queue-item[data-id="' + item.id + '"] .item-action'); if (btn) btn.click(); }
+    })()`);
+    log('界面「拒绝」确认 + 队列保留 + 零落盘验证通过');
+
     /* 2. 同批次同名文件自动改名 */
     await evalJs(a, `(function(){
       const u1 = new Uint8Array(111).fill(11);
@@ -218,6 +258,8 @@ async function run() {
       CDApp.addFiles([new File([u1], '同名.txt'), new File([u2], '同名.txt')]);
     })()`);
     await evalJs(a, 'CDApp.send()');
+    await poll('B 同名批次确认框', () => evalJs(b, 'Boolean(document.getElementById("recvConfirmDialog").open && CDApp.pendingConfirm())'), 10000, 100);
+    await evalJs(b, 'document.getElementById("btnConfirmAccept").click()');
     await poll('同名两文件发送完成', async () => (await evalJs(a, 'CDApp.queue()')).every((x) => x.state === 'done') && !(await evalJs(a, 'CDApp.isSending()')), 30000);
     await sleep(300);
     const samePaths = (await evalJs(b, 'CDApp.recv()')).filter((x) => x.name === '同名.txt' && x.state === 'done').map((x) => x.path);
@@ -264,6 +306,8 @@ async function run() {
       CDApp.addFiles([new File([u], 'reverse-台湾.bin')]);
       CDApp.send();
     })()`);
+    await poll('A 反向文件确认框弹出', () => evalJs(a, 'Boolean(document.getElementById("recvConfirmDialog").open && CDApp.pendingConfirm())'), 10000, 100);
+    await evalJs(a, 'document.getElementById("btnConfirmAccept").click()');
     await poll('反向文件接收完成', async () => {
       const list = await evalJs(a, 'CDApp.recv()');
       const f = list.filter((x) => x.name === 'reverse-台湾.bin');
@@ -275,15 +319,17 @@ async function run() {
     });
     log('同主机重连 + 反向文件哈希通过（无重复监听）');
 
-    /* 5. 传输中取消：发送端回 pending 可重发，接收端不留 .part/残缺正式文件 */
+    /* 5. 等待对方确认时取消：发送端回 pending，接收端确认弹窗自动关闭且无残留 */
     const cancelName = 'cancel-unique-32mb.bin';
     await evalJs(a, `(function(){
       const u = new Uint8Array(32 * 1024 * 1024); for(let i=0;i<u.length;i+=4096) u[i]=i%255;
       CDApp.addFiles([new File([u], '${cancelName}')]);
       CDApp.send();
-      setTimeout(() => CDApp.cancel(), 5);
     })()`);
+    await poll('B 取消测试确认框弹出', () => evalJs(b, 'Boolean(document.getElementById("recvConfirmDialog").open && CDApp.pendingConfirm())'), 10000, 100);
+    await evalJs(a, 'CDApp.cancel()');
     await poll('取消后发送结束', () => evalJs(a, '!CDApp.isSending()'), 15000, 100);
+    await poll('取消后接收端确认弹窗自动关闭', () => evalJs(b, '!document.getElementById("recvConfirmDialog").open'), 5000, 100);
     await sleep(600);
     const cancelQueue = (await evalJs(a, 'CDApp.queue()')).find((x) => x.name === cancelName);
     if (!cancelQueue || cancelQueue.state !== 'pending') {

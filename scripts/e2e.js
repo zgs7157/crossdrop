@@ -154,6 +154,13 @@ async function run() {
     await sendWin.webContents.executeJavaScript('window.CDApp.send()');
     log('已触发发送');
 
+    /* 默认开启接收确认：在接收端确认弹窗出现后点击真实「接收」按钮 */
+    await poll('B 弹出接收确认框', () => recvWin.webContents.executeJavaScript(
+      'Boolean(document.getElementById("recvConfirmDialog") && document.getElementById("recvConfirmDialog").open && window.CDApp.pendingConfirm())'
+    ), 20000, 200);
+    log('B 已弹出确认框，点击「接收」');
+    await recvWin.webContents.executeJavaScript('document.getElementById("btnConfirmAccept").click()');
+
     const received = await poll('接收完成', async function () {
       const list = await recvWin.webContents.executeJavaScript('window.CDApp.recv()');
       const done = (list || []).filter(function (item) { return item.state === 'done'; });

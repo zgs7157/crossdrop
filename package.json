@@ -1,7 +1,7 @@
 {
   "name": "crossdrop",
   "productName": "CrossDrop",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "CrossDrop 跨网快传：两台电脑或手机之间跨局域网、跨地区直接互传文件的桌面工具（WebRTC 点对点直连 + 自建服务中继）。",
   "author": "zgs7157",
   "license": "MIT",

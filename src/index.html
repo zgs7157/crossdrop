@@ -129,6 +129,10 @@
         </div>
         <button class="ghost-btn small" id="btnSaveDir">更改</button>
       </div>
+      <label class="auto-accept-toggle" title="默认关闭：对方发文件时会先弹出确认框，由你决定是否接收">
+        <input type="checkbox" id="chkAutoAccept">
+        <span>自动接收文件（开启后不再每次询问确认）</span>
+      </label>
 
       <div class="recv-list" id="recvList"></div>
       <div class="empty-note" id="recvEmpty">还没有收到文件。对方发过来后会实时出现在这里。</div>
@@ -199,6 +203,11 @@
       <span>启用 STUN（让双方找到彼此的公网地址，不转发文件）</span>
     </label>
 
+    <label class="field checkbox">
+      <input type="checkbox" id="inpAutoAccept">
+      <span>自动接收对方发来的文件（默认关闭：每次由你确认是否接收）</span>
+    </label>
+
     <div class="field-group">
       <label class="field">
         <span class="field-label">自建服务地址（信令 + 中继，推荐）</span>
@@ -247,6 +256,23 @@
       </div>
     </div>
   </form>
+</dialog>
+
+<dialog class="settings confirm-dialog" id="recvConfirmDialog" aria-labelledby="confirmTitle">
+  <div class="confirm-body">
+    <div class="confirm-kicker">收到文件传输请求</div>
+    <h2 class="confirm-title" id="confirmTitle">是否接收对方发来的文件？</h2>
+    <p class="confirm-desc" id="confirmDesc">对方想发送文件</p>
+    <p class="field-hint" id="confirmSaveDir"></p>
+    <div class="confirm-files" id="confirmFileList"></div>
+    <div class="settings-foot">
+      <span class="field-hint">按 Esc 等同于拒绝</span>
+      <div class="btn-group">
+        <button type="button" class="ghost-btn danger" id="btnConfirmReject">拒绝</button>
+        <button type="button" class="primary-btn" id="btnConfirmAccept" autofocus>接收</button>
+      </div>
+    </div>
+  </div>
 </dialog>
 
 <script src="vendor/peerjs.min.js"></script>

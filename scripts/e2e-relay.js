@@ -164,6 +164,12 @@ async function run() {
     await a.webContents.executeJavaScript('window.CDApp.send()');
     log('已触发发送');
 
+    await poll('B 弹出接收确认框', () => b.webContents.executeJavaScript(
+      'Boolean(document.getElementById("recvConfirmDialog") && document.getElementById("recvConfirmDialog").open && window.CDApp.pendingConfirm())'
+    ), 20000, 200);
+    log('B 已弹出确认框，点击「接收」');
+    await b.webContents.executeJavaScript('document.getElementById("btnConfirmAccept").click()');
+
     const received = await poll('接收完成', async function () {
       const list = await b.webContents.executeJavaScript('window.CDApp.recv()');
       const done = (list || []).filter(function (item) { return item.state === 'done'; });

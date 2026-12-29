@@ -64,7 +64,7 @@ async function run() {
       code: CDApp.code()
     })`);
     console.log('WEB AUDIT ' + JSON.stringify(audit));
-    if (audit.desktop !== false || audit.version !== 'CrossDrop 1.0.2 · 浏览器' && !audit.version.includes('1.0.2')) throw new Error('网页版平台/版本异常');
+    if (audit.desktop !== false || !audit.version.includes(require('../package.json').version)) throw new Error('网页版平台/版本异常');
     if (!audit.extras || audit.cfScriptCount !== 1) throw new Error('网页版统计脚本未按预期加载');
     if (audit.code.length !== 8) throw new Error('网页版未分配到连接码');
     if (cspErrors.length) throw new Error('网页版存在 CSP 违规：' + cspErrors.join(' | '));

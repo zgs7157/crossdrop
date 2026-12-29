@@ -66,7 +66,7 @@ module.exports = function register(registerTest) {
       await sleep(100);
       let health = await httpJson(inst.port, '/health');
       assert.equal(health.pairs, 1);
-      assert.equal(health.version, '1.0.2');
+      assert.equal(health.version, require('../server/package.json').version);
 
       /* 第二人挤入：必须 busy，不能顶掉也不能与 g1 串线 */
       const g2 = rawClient(base(inst) + '?role=guest&target=abcd2345&token=secret');
@@ -196,7 +196,7 @@ module.exports = function register(registerTest) {
 
   registerTest('服务端打包：ZIP 根结构正确，解压到无上级 package.json 目录独立启动并返回版本', async () => {
     execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'package-server.js')], { stdio: 'pipe' });
-    const zipPath = path.join(__dirname, '..', 'CrossDrop-Server-1.0.2.zip');
+    const zipPath = path.join(__dirname, '..', 'CrossDrop-Server-' + require('../server/package.json').version + '.zip');
     assert.ok(fs.existsSync(zipPath) && fs.statSync(zipPath).size > 3000);
 
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-standalone-'));
@@ -214,7 +214,7 @@ module.exports = function register(registerTest) {
       const port = Number(/监听端口 (\d+)/.exec(stdout)[1]);
       const health = await httpJson(port, '/health');
       assert.equal(health.ok, true);
-      assert.equal(health.version, '1.0.2');
+      assert.equal(health.version, require('../server/package.json').version);
       /* /healthabc 不应误判为健康接口 */
       const notHealth = await new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port, path: '/health-foo' }, (res) => {

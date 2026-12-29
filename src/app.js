@@ -34,7 +34,9 @@
     pendingRender: new Set(),
     rafId: 0,
     recvBytes: 0,
-    recvCount: 0
+    recvCount: 0,
+    pendingRecvBid: '',
+    waitingConfirm: false
   };
 
   /* ------------------------------------------------------------ 工具函数 */
@@ -86,7 +88,7 @@
 
     const sendButton = el('btnSend');
     if (state.sending) {
-      sendButton.textContent = '取消发送';
+      sendButton.textContent = state.waitingConfirm ? '等待确认（可取消）' : '取消发送';
       sendButton.disabled = false;
       el('btnClearQueue').disabled = true;
     } else {
@@ -274,6 +276,7 @@
 
     return {
       iceServers: iceServers,
+      autoAccept: settings.autoAccept === true,
       linkMode: settings.linkMode || 'auto',
       relay: {
         url: String(settings.relayUrl || '').trim(),
@@ -291,8 +294,7 @@
   }
 
   function deviceName() {
-    if (state.info.desktop) return '桌面版 · ' + state.info.platform;
-    return '网页版 · ' + state.info.platform;
+    return state.info.platform;
   }
 
   function findRecvItem(id) {
@@ -305,9 +307,64 @@
   function resetConnectionUI() {
     state.connected = false;
     state.peerName = '';
+    state.pendingRecvBid = '';
+    closeRecvConfirmDialog();
     el('sessionBar').hidden = true;
     el('btnConnect').disabled = false;
     el('transportText').textContent = 'P2P 直连';
+  }
+
+  /* ------------------------------------------------------------ 接收确认弹窗 */
+
+  function closeRecvConfirmDialog() {
+    const dialog = el('recvConfirmDialog');
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function showRecvConfirm(payload) {
+    state.pendingRecvBid = String(payload.bid || '');
+    const from = String(payload.from || state.peerName || '对方设备');
+    el('confirmDesc').textContent = from + ' 想发送 ' + payload.count + ' 个文件，共 ' + P.formatBytes(payload.total || 0) + '。';
+    const dirText = state.info.desktop
+      ? (state.settings.saveDir || '下载/CrossDrop')
+      : '浏览器默认下载目录';
+    el('confirmSaveDir').textContent = '保存位置：' + dirText;
+
+    const host = el('confirmFileList');
+    host.textContent = '';
+    (payload.files || []).slice(0, 500).forEach(function (f) {
+      const row = document.createElement('div');
+      row.className = 'confirm-file';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'confirm-file-name';
+      nameSpan.textContent = (f.rel ? f.rel + '/' : '') + f.name;
+      nameSpan.title = nameSpan.textContent;
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'confirm-file-size';
+      sizeSpan.textContent = P.formatBytes(f.size);
+      row.appendChild(nameSpan);
+      row.appendChild(sizeSpan);
+      host.appendChild(row);
+    });
+
+    closeRecvConfirmDialog();
+    el('recvConfirmDialog').showModal();
+  }
+
+  function respondRecvConfirm(accept) {
+    const bid = state.pendingRecvBid;
+    state.pendingRecvBid = '';
+    closeRecvConfirmDialog();
+    if (!bid || !state.engine) return false;
+    const ok = state.engine.respondBatch(bid, accept);
+    toast(accept ? '已同意接收' : '已拒绝本次文件', accept ? 'info' : 'warn');
+    return ok;
+  }
+
+  function syncAutoAcceptUI(value) {
+    const checked = value === true;
+    el('chkAutoAccept').checked = checked;
+    el('inpAutoAccept').checked = checked;
   }
 
   function handleEvent(type, payload) {
@@ -345,13 +402,30 @@
           : payload.relay ? '经 TURN 中继转发' : '点对点直连';
         break;
       case 'disconnected':
+        closeRecvConfirmDialog();
         resetConnectionUI();
         break;
       case 'notice':
         toast(payload.message, payload.level);
         break;
+      case 'send-confirm-wait':
+        state.waitingConfirm = true;
+        updateTotals();
+        toast('已发送接收请求，等待对方确认…', 'info');
+        break;
+      case 'recv-confirm':
+        showRecvConfirm(payload);
+        break;
+      case 'recv-confirm-cancelled':
+        if (!state.pendingRecvBid || state.pendingRecvBid === payload.bid) {
+          state.pendingRecvBid = '';
+          closeRecvConfirmDialog();
+          toast('对方取消了发送请求', 'info');
+        }
+        break;
       case 'send-batch-start':
         state.sending = true;
+        state.waitingConfirm = false;
         updateTotals();
         renderQueue();
         break;
@@ -401,9 +475,19 @@
       }
       case 'send-batch-end':
         state.sending = false;
-        if (payload.cancelled) toast('已取消发送', 'info');
-        else if (payload.ok === false && payload.error) toast(payload.error, 'warn');
-        else if (payload.ok) toast('发送完成');
+        state.waitingConfirm = false;
+        if (payload.declined) {
+          state.queue.forEach(function (item) {
+            if (item.state === 'sending') { item.state = 'pending'; item.sent = 0; }
+          });
+          toast(payload.error || '对方拒绝了本次接收', 'warn');
+        } else if (payload.cancelled) {
+          toast('已取消发送', 'info');
+        } else if (payload.ok === false && payload.error) {
+          toast(payload.error, 'warn');
+        } else if (payload.ok) {
+          toast('发送完成');
+        }
         updateTotals();
         renderQueue();
         break;
@@ -580,6 +664,7 @@
     el('inpRelayUrl').value = settings.relayUrl || '';
     el('inpRelayToken').value = settings.relayToken || '';
     el('inpLinkMode').value = settings.linkMode || 'auto';
+    syncAutoAcceptUI(settings.autoAccept === true);
     el('customSignal').hidden = (settings.signalMode || 'cloud') !== 'custom';
     el('saveDirField').hidden = !state.info.desktop;
   }
@@ -608,7 +693,8 @@
       turnSecret: el('inpTurnSecret').value.trim(),
       relayUrl: el('inpRelayUrl').value.trim(),
       relayToken: el('inpRelayToken').value.trim(),
-      linkMode: el('inpLinkMode').value
+      linkMode: el('inpLinkMode').value,
+      autoAccept: el('inpAutoAccept').checked
     };
     try {
       state.settings = await P.saveSettings(patch);
@@ -616,6 +702,7 @@
       toast('保存设置失败：' + (error && error.message ? error.message : '未知错误'), 'error');
       return;
     }
+    syncAutoAcceptUI(state.settings.autoAccept === true);
     el('settingsDialog').close();
     updateSavePathUI();
     toast('设置已保存，正在重新连接');
@@ -705,6 +792,25 @@
       state.engine.disconnect();
       el('btnConnect').disabled = false;
     });
+
+    el('btnConfirmAccept').addEventListener('click', function () { respondRecvConfirm(true); });
+    el('btnConfirmReject').addEventListener('click', function () { respondRecvConfirm(false); });
+    el('recvConfirmDialog').addEventListener('cancel', function (event) {
+      event.preventDefault();
+      respondRecvConfirm(false);
+    });
+
+    async function changeAutoAccept(value) {
+      try {
+        state.settings = await P.saveSettings({ autoAccept: !!value });
+        syncAutoAcceptUI(state.settings.autoAccept === true);
+        toast(state.settings.autoAccept ? '已开启自动接收，对方发文件将不再弹确认' : '已开启接收确认，对方发文件会先询问你');
+      } catch (error) {
+        syncAutoAcceptUI(state.settings.autoAccept === true);
+        toast('保存失败：' + (error && error.message ? error.message : '未知错误'), 'error');
+      }
+    }
+    el('chkAutoAccept').addEventListener('change', function () { changeAutoAccept(el('chkAutoAccept').checked); });
 
     el('btnSend').addEventListener('click', function () {
       if (state.sending) {
@@ -796,6 +902,7 @@
     const init = await P.init();
     state.settings = init.settings;
     state.info = init.info;
+    syncAutoAcceptUI(state.settings.autoAccept === true);
 
     el('savePath').textContent = state.info.desktop ? (state.settings.saveDir || '—') : '浏览器默认下载目录';
     el('savePath').title = el('savePath').textContent;
@@ -829,6 +936,9 @@
     disconnect: function () { state.engine.disconnect(); },
     cancel: function () { return state.engine.cancelSend(); },
     saveDir: function () { return state.settings.saveDir; },
+    pendingConfirm: function () { return state.pendingRecvBid; },
+    respondRecv: function (accept) { return respondRecvConfirm(accept); },
+    autoAccept: function () { return state.settings.autoAccept === true; },
     queue: function () {
       return state.queue.map(function (item) {
         return { id: item.id, name: item.name, size: item.size, state: item.state, sent: item.sent };

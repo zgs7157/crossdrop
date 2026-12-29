@@ -36,7 +36,8 @@ function defaultSettings() {
     turnSecret: '',
     relayUrl: '',
     relayToken: '',
-    linkMode: 'auto'
+    linkMode: 'auto',
+    autoAccept: false
   };
 }
 
@@ -47,6 +48,7 @@ function sanitizePatch(patch) {
   for (const key of allowed) {
     if (Object.prototype.hasOwnProperty.call(patch, key)) out[key] = patch[key];
   }
+  if (out.autoAccept !== undefined) out.autoAccept = out.autoAccept === true;
   if (out.signalMode && !['cloud', 'custom'].includes(out.signalMode)) delete out.signalMode;
   if (out.linkMode && !['auto', 'relay', 'peer'].includes(out.linkMode)) delete out.linkMode;
   if (out.signalPort !== undefined) {

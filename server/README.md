@@ -18,11 +18,11 @@ node index.js --port 9000 --token 你的口令
 浏览器打开 `http://服务器地址:9000/health`，应返回：
 
 ```json
-{"ok":true,"service":"crossdrop-relay","hosts":0,"pairs":0,"totalSessions":0,"uptime":12,"version":"1.0.2"}
+{"ok":true,"service":"crossdrop-relay","hosts":0,"pairs":0,"totalSessions":0,"uptime":12,"version":"1.1.0"}
 ```
 
 - `hosts`：当前已注册在册的主机数；`pairs`：**当前活跃配对数**；`totalSessions`：自启动以来累计建立的配对数。
-- 也可以下载 Release 里的 `CrossDrop-Server-1.0.2.zip`，解压后直接 `node index.js` 运行（根目录平铺，不依赖外层目录结构）。
+- 也可以下载 Release 里的 `CrossDrop-Server-1.1.0.zip`，解压后直接 `node index.js` 运行（根目录平铺，不依赖外层目录结构）。
 
 ## 客户端怎么填
 

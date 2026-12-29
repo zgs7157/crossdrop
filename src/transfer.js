@@ -9,6 +9,7 @@
   const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   const PEER_PREFIX = 'crossdrop-';
   const ACK_TIMEOUT = 60000;
+  const CONFIRM_TIMEOUT = 120000;
 
   function randomCode(length) {
     const len = length || 8;
@@ -89,6 +90,9 @@
     let rxChain = Promise.resolve();
     let peerInfo = null;
     let peerAckSupported = false;
+    let peerConfirmSupported = false;
+    let confirmWaiter = null;
+    let incomingBatch = null;
     const ackWaiters = new Map();
     let connectedFlag = false;
     let peerUnavailableAt = 0;
@@ -115,6 +119,49 @@
       } catch {
         return false;
       }
+    }
+
+    function clearIncomingPrompt(emitCancel, reason) {
+      const b = incomingBatch;
+      incomingBatch = null;
+      if (!b) return;
+      clearTimeout(b.timer);
+      if (emitCancel) emit('recv-confirm-cancelled', { bid: b.bid, reason: reason || 'cancelled' });
+    }
+
+    function rejectConfirmWaiter(error) {
+      const w = confirmWaiter;
+      confirmWaiter = null;
+      if (!w) return;
+      clearTimeout(w.timer);
+      try { w.reject(error || new Error('连接已断开')); } catch { /* 忽略 */ }
+    }
+
+    function respondBatch(bid, accept) {
+      if (!incomingBatch) return false;
+      const b = incomingBatch;
+      const targetBid = String(bid || b.bid);
+      if (b.bid !== targetBid) return false;
+      incomingBatch = null;
+      clearTimeout(b.timer);
+      sendControl({ t: 'batch-res', bid: b.bid, accept: !!accept });
+      return true;
+    }
+
+    function waitForBatchDecision(bid) {
+      return new Promise(function (resolve, reject) {
+        if (confirmWaiter) rejectConfirmWaiter(new Error('已取消'));
+        const timer = setTimeout(function () {
+          if (confirmWaiter && confirmWaiter.bid === bid) confirmWaiter = null;
+          reject(new Error('等待对方确认接收超时，请稍后重试'));
+        }, CONFIRM_TIMEOUT + 15000);
+        confirmWaiter = {
+          bid: bid,
+          timer: timer,
+          resolve: function () { clearTimeout(timer); resolve(true); },
+          reject: function (err) { clearTimeout(timer); reject(err); }
+        };
+      });
     }
 
     function peerOptions() {
@@ -654,7 +701,10 @@
         conn = null;
         peerInfo = null;
         peerAckSupported = false;
+        peerConfirmSupported = false;
         rejectAckWaiters(new Error('连接已断开'));
+        rejectConfirmWaiter(new Error('连接已断开'));
+        clearIncomingPrompt(true, 'disconnected');
         abortCurrent(false);
         status((peer && peer.open) || relayHost ? 'ready' : 'boot', message || '连接已断开');
         emitDisconnected();
@@ -691,7 +741,8 @@
             t: 'hello',
             name: selfName(),
             platform: navigator.userAgent.indexOf('Electron') >= 0 ? 'desktop' : 'web',
-            ack: true
+            ack: true,
+            confirm: true
           }));
         } catch {
           /* hello 发送失败由后续控制/关闭处理 */
@@ -838,10 +889,72 @@
         peerInfo = {
           name: String(message.name || '对方设备').slice(0, 80),
           platform: String(message.platform || 'web').slice(0, 20),
-          ack: message.ack === true
+          ack: message.ack === true,
+          confirm: message.confirm === true
         };
         peerAckSupported = peerInfo.ack;
+        peerConfirmSupported = peerInfo.confirm;
         emit('peer-info', peerInfo);
+        return;
+      }
+
+      if (message.t === 'batch') {
+        const bid = String(message.bid || '');
+        const list = Array.isArray(message.files) ? message.files : [];
+        if (!bid || !list.length) return;
+        if ((getConfig() || {}).autoAccept === true) {
+          sendControl({ t: 'batch-res', bid: bid, accept: true });
+          return;
+        }
+        if (incomingBatch) {
+          if (incomingBatch.bid !== bid) sendControl({ t: 'batch-res', bid: bid, accept: false, reason: 'busy' });
+          return;
+        }
+        const files = list.slice(0, 2000).map(function (f, idx) {
+          const size = Number(f && f.size);
+          return {
+            id: String((f && f.id) || ('f' + idx)),
+            name: String((f && f.name) || 'file').slice(0, 255),
+            size: Number.isFinite(size) && size >= 0 ? Math.floor(size) : 0,
+            rel: String((f && f.rel) || '').slice(0, 500)
+          };
+        });
+        const total = files.reduce(function (sum, f) { return sum + f.size; }, 0);
+        const fromName = peerInfo && peerInfo.name ? peerInfo.name : String(message.from || '对方设备').slice(0, 80);
+        incomingBatch = {
+          bid: bid,
+          timer: setTimeout(function () {
+            if (incomingBatch && incomingBatch.bid === bid) {
+              clearIncomingPrompt(false, 'timeout');
+              sendControl({ t: 'batch-res', bid: bid, accept: false, reason: 'timeout' });
+              notice('warn', '接收确认超时，已自动拒绝');
+            }
+          }, CONFIRM_TIMEOUT)
+        };
+        emit('recv-confirm', { bid: bid, files: files, count: files.length, total: total, from: fromName });
+        return;
+      }
+
+      if (message.t === 'batch-res') {
+        const w = confirmWaiter;
+        if (!w || w.bid !== String(message.bid || '')) return;
+        confirmWaiter = null;
+        clearTimeout(w.timer);
+        if (message.accept === true) {
+          w.resolve();
+        } else {
+          const reasonText = message.reason === 'busy' ? '对方正忙，暂时无法接收' : (message.reason === 'timeout' ? '对方确认超时，已拒绝' : '对方拒绝了接收');
+          const err = new Error(reasonText);
+          err.declined = true;
+          w.reject(err);
+        }
+        return;
+      }
+
+      if (message.t === 'batch-close') {
+        if (incomingBatch && (!message.bid || incomingBatch.bid === String(message.bid))) {
+          clearIncomingPrompt(true, 'cancelled');
+        }
         return;
       }
 
@@ -1039,7 +1152,28 @@
         count: activeBatch.length
       });
 
+      let waitingConfirmBid = '';
       try {
+        /* 对方支持确认协议时：先发送批次清单，等对方点「接收」后再传数据（旧版对端直接传） */
+        if (peerConfirmSupported) {
+          const bid = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+          waitingConfirmBid = bid;
+          const totalSize = activeBatch.reduce(function (sum, item) { return sum + (Number(item.file.size) || 0); }, 0);
+          sendControl({
+            t: 'batch',
+            bid: bid,
+            from: selfName(),
+            count: activeBatch.length,
+            size: totalSize,
+            files: activeBatch.map(function (item) {
+              return { id: item.id, name: item.name, size: Number(item.file.size) || 0, rel: item.rel || '' };
+            })
+          });
+          emit('send-confirm-wait', { bid: bid });
+          await waitForBatchDecision(bid);
+          waitingConfirmBid = '';
+        }
+
         for (queueCursor = 0; queueCursor < activeBatch.length; queueCursor += 1) {
           if (cancelRequested) throw new Error('已取消');
           if (remoteSendError) throw new Error(remoteSendError);
@@ -1090,17 +1224,24 @@
         emit('send-batch-end', { ok: true });
         return true;
       } catch (error) {
-        const cancelled = cancelRequested || (error && error.message === '已取消');
+        const declined = !!(error && error.declined);
+        const cancelled = !declined && (cancelRequested || (error && error.message === '已取消'));
         const message = cancelled ? '已取消' : (error && error.message ? error.message : '发送失败');
         if (activeSendId) {
-          emit('send-end', { id: activeSendId, ok: false, cancelled: cancelled, error: message });
+          emit('send-end', { id: activeSendId, ok: false, cancelled: cancelled, declined: declined, error: message });
         }
         if (conn === sourceConn && sourceConn.open) {
-          try { sourceConn.send(JSON.stringify({ t: 'cxl' })); } catch { /* 忽略 */ }
+          if (waitingConfirmBid && !declined) {
+            try { sourceConn.send(JSON.stringify({ t: 'batch-close', bid: waitingConfirmBid })); } catch { /* 忽略 */ }
+          }
+          if (!declined) {
+            try { sourceConn.send(JSON.stringify({ t: 'cxl' })); } catch { /* 忽略 */ }
+          }
         }
-        emit('send-batch-end', { ok: false, cancelled: cancelled, error: cancelled ? '' : message });
+        emit('send-batch-end', { ok: false, cancelled: cancelled, declined: declined, error: cancelled ? '' : message });
         return false;
       } finally {
+        if (confirmWaiter) rejectConfirmWaiter(new Error('发送已结束'));
         sending = false;
         activeSendId = null;
         cancelRequested = false;
@@ -1110,6 +1251,10 @@
     function cancelSend() {
       if (!sending) return false;
       cancelRequested = true;
+      if (confirmWaiter) {
+        sendControl({ t: 'batch-close', bid: confirmWaiter.bid });
+        rejectConfirmWaiter(new Error('已取消'));
+      }
       rejectAckWaiters(new Error('已取消'));
       return true;
     }
@@ -1118,6 +1263,8 @@
       if (destroyed) return;
       cancelOutgoingPlan();
       rejectAckWaiters(new Error('连接已断开'));
+      rejectConfirmWaiter(new Error('连接已断开'));
+      clearIncomingPrompt(true, 'disconnected');
 
       const active = conn;
       conn = null;
@@ -1131,6 +1278,7 @@
 
       peerInfo = null;
       peerAckSupported = false;
+      peerConfirmSupported = false;
       abortCurrent(false);
       status((peer && peer.open) || relayHost ? 'ready' : 'boot', '已断开');
       emitDisconnected();
@@ -1144,6 +1292,8 @@
       cancelOutgoingPlan();
       closeRelayHost();
       rejectAckWaiters(new Error('已关闭'));
+      rejectConfirmWaiter(new Error('已关闭'));
+      clearIncomingPrompt(false, 'disconnected');
       abortCurrent(true);
 
       const active = conn;
@@ -1173,10 +1323,12 @@
       sendFiles: sendFiles,
       cancelSend: cancelSend,
       disconnect: disconnect,
+      respondBatch: respondBatch,
       destroy: destroy,
       getCode: function () { return code; },
       isConnected: function () { return !!(conn && conn.open); },
       isSending: function () { return sending; },
+      hasPendingConfirm: function () { return !!incomingBatch; },
       peerInfo: function () { return peerInfo; }
     };
   }

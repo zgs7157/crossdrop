@@ -187,7 +187,7 @@ function createHarness(options) {
   const instances = [];
 
   function createEngine(label, engineOpts) {
-    const cfg = Object.assign({ linkMode: 'peer', relay: { url: '', token: '' } }, engineOpts || {});
+    const cfg = Object.assign({ linkMode: 'peer', relay: { url: '', token: '' }, autoAccept: true }, engineOpts || {});
     const events = [];
     const sinks = new Map();
     const sinkDelays = (engineOpts && engineOpts.sinkDelays) || { create: 0, close: 0, write: 0 };
