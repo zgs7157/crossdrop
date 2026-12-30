@@ -29,7 +29,8 @@
 - **点对点加密直连**：WebRTC DataChannel 走 DTLS 加密；走自建 WebSocket 中继时为应用层帧转发（建议公网用 `wss://`），详见「连接原理与网络说明」。
 - **8 位连接码配对**：无账号、无登录，输一次码即建立会话；同一台主机同一时刻只接待一个会话，第三人连接会被提示对方正忙，不会串线。
 - **接收确认（默认开启）**：对方发来文件时先弹窗展示对方设备名、文件清单、大小与保存目录，由你点「接收」或「拒绝」（Esc 等同拒绝）；点「接收」后才开始传输数据。发送方界面会显示「等待确认（可取消）」，取消或断线时双方提示同步关闭；拒绝后文件保留在发送队列可直接重发。也可在接收面板或设置里开启「自动接收文件」免确认。
-- **桌面端任意大小文件**：边收边写入同目录 `.part` 临时文件，字节数核对一致并收到落盘确认（ACK）后才原子改名为正式文件；失败、取消、断连或退出时自动清理 `.part` 与半截句柄，不留假完成文件。
+- **原生手机 App（v1.2.0 新增）**：提供 Android 原生 APK 与 iOS 原生 IPA（共用同一套 8 位连接码与桌面/网页互通），直接按 64KB 切片直读手机磁盘、流式写入 `.part`，不受浏览器内存/Blob 上限限制。
+- **桌面与手机端任意大小文件**：边收边写入同目录 `.part` 临时文件，字节数核对一致并收到落盘确认（ACK）后才原子改名为正式文件；失败、取消、断连或退出时自动清理 `.part` 与半截句柄，不留假完成文件。
 - **多文件 / 整文件夹队列**：拖拽或选择，逐个发送，带单个与整体进度、实时速度；同名文件自动加序号，不覆盖已有文件。
 - **接收目录自定义**：默认在「下载/CrossDrop」，可随时更改（点取消不会误改配置）；收到的文件可一键打开所在文件夹。
 - **断线与重连提示**：信令断开自动重建，连接状态、走直连还是中继一目了然；手动断开后主机仍保持在线，可立即重新连接。
@@ -38,7 +39,7 @@
 
 ## 安装
 
-1. 打开 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 `CrossDrop-Setup-1.1.0.exe`（Windows x64，未签名）。
+1. 打开 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 `CrossDrop-Setup-1.2.0.exe`（Windows x64，未签名）。
 2. 双击运行，选择安装路径（默认 `%LOCALAPPDATA%\Programs\CrossDrop`），点「安装」，没有下一步向导、没有捆绑项。
 3. 安装后**不会**生成桌面或开始菜单快捷方式，直接运行安装目录里的 `CrossDrop.exe` 即可（可右键「固定到任务栏」）。
 
@@ -51,7 +52,7 @@ npm install
 npm run dist      # 先由 scripts/prepare-assets.js 准备图标与前端库，再打包
 ```
 
-产物是 `dist\CrossDrop-Setup-1.1.0.exe`；服务端独立部署包用 `npm run package:server` 生成 `CrossDrop-Server-1.1.0.zip`（解压后根目录直接运行 `node index.js`）。
+产物是 `dist\CrossDrop-Setup-1.2.0.exe`；服务端独立部署包用 `npm run package:server` 生成 `CrossDrop-Server-1.2.0.zip`（解压后根目录直接运行 `node index.js`）。
 
 > 安装包未做代码签名，Windows SmartScreen 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可；源码在本仓库可自行核对、自行构建。
 
@@ -67,10 +68,47 @@ npm run dist      # 先由 scripts/prepare-assets.js 准备图标与前端库，
 
 **手机 ↔ 电脑**
 
-手机不需要装 App：用手机浏览器打开网页版 <https://zgs7157.github.io/crossdrop/>，
+方式一（推荐传超大文件）：安装手机原生 App（v1.2.0 起提供安卓与 iOS 原生版）。原生 App 直接按 64KB 切片读取磁盘源文件、流式写入接收 `.part` 文件，不落浏览器内存，几十 GB 的大视频/压缩包也能稳定传。界面和网页版一致，同样支持 8 位连接码配对、接收确认、自建中继。
+
+方式二（免安装临时传）：用手机浏览器打开网页版 <https://zgs7157.github.io/crossdrop/>，
 在网页里输入电脑上显示的连接码，即可收/发文件。电脑端点左下角「手机/网页版入口」会把这个地址复制到剪贴板，直接发到手机即可。
 
-> 网页版收到的文件走浏览器下载，超大文件受浏览器内存限制；电脑端没有这个限制。
+> 网页版收到的文件走浏览器 Blob 下载，超大文件受浏览器内存限制；原生手机 App 与桌面版没有这个限制。
+
+## 手机原生 App（Android 与 iOS）
+
+### Android 原生版（`CrossDrop-Android-1.2.0.apk`）
+
+1. 要求 Android 10（API 29）及以上。从 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 APK 后直接在手机上点击安装（提示未知来源时允许当前文件管理器/浏览器安装本次即可）。
+2. 签名证书 SHA-256 指纹（可用 `apksigner verify --print-certs` 核对，保证未被二次打包）：
+   `D3:9EA6AA:C113:EED6:D4A3:4910:F26F:9B0F:F1EA:314D:6F10:7443:B391:E8CF:CA4D:D9AE`
+3. 落盘位置：默认写到系统公开下载目录 `Download/CrossDrop/`（未写完时通过 MediaStore `IS_PENDING` 隐藏，字节核对通过后才公开可见），同名自动加序号不覆盖；也可在「设置 → 保存目录」通过 SAF 自选任意文件夹（授权一次永久记住）。
+4. 发送读取：文件选择器只拿 URI 元数据，不复制整文件；发送时按偏移直读原文件，选几千个文件的大文件夹也不会撑爆文件句柄（LRU 最多同时开 24 个句柄）。
+5. 后台保活：传输期间自动启动前台服务 + CPU/Wi-Fi 唤醒锁，锁屏或退到后台继续传；手动点「取消」或断开会清理临时文件并停止保活。
+6. 右上角「下载电脑版」按钮会跳转系统浏览器打开 GitHub Releases 页面，不会卡在内置 WebView 里。
+
+### iOS 原生版（`CrossDrop-iOS-1.2.0-unsigned.ipa`）
+
+由于无付费开发者账号，提供未签名 IPA，由用户用自己的 Apple ID 签名侧载（**无需 Mac**，仓库已用 GitHub Actions macOS runner 自动编译）：
+
+1. 在 Windows 上下载 [Sideloadly](https://sideloadly.io/) 与 iTunes（建议非微软商店版），数据线连接 iPhone 并在手机上信任这台电脑。
+2. 把下载好的 `CrossDrop-iOS-1.2.0-unsigned.ipa` 拖进 Sideloadly，填入你的 Apple ID，点击 **Start** 自动签名并安装（免费 Apple ID 最多同时侧载 3 个 App）。
+3. 安装后在 iPhone「设置 → 通用 → VPN 与设备管理」里信任你的 Apple ID 证书，再打开桌面上的 CrossDrop。
+4. 收到文件在哪里：保存在 App 沙盒 `Documents/CrossDrop/`，并已开启文件共享——直接打开系统自带「文件」App → **我的 iPhone → CrossDrop → CrossDrop** 就能看到，可原地分享、AirDrop 或连电脑从访达/资源管理器拷走。未写完的 `.part` 是点前缀隐藏文件，「文件」App 里不会误显示。
+5. 自选目录：支持通过系统文件选择器选择「文件」里的文件夹（iCloud Drive 或第三方网盘文件夹也可），使用 security-scoped bookmark 持久化权限。
+6. **7 天有效期**：免费 Apple ID 签名有效期 7 天，到期后 App 打不开但数据仍在——重新用 Sideloadly 连机签一次即可（数据保留）；也可以用电脑上的 AltStore/SideStore 在同一 Wi-Fi 下自动续签。
+7. **后台限制（iOS 系统限制）**：iOS 不允许普通侧载 App 长时间后台传大文件，因此 iOS 端在传输期间会自动关闭息屏计时器（`isIdleTimerDisabled`）防黑屏，传输时保持 CrossDrop 在前台即可；发完/收完自动恢复息屏设置。
+
+### 移动端构建原理与 CI
+
+- 复用 `src/` 同一套界面与传输协议，通过 `src/platform.js` 的「原生桥」把文件切片读取（虚拟 File `slice().arrayBuffer()`）和 `.part` 流式落盘交给原生代码（Android Kotlin / iOS Swift）。
+- WebView 加载原生内置的 `127.0.0.1` 随机端口本地 HTTP 静态服务器（不占用公网端口、拒绝目录逃逸），保留安全上下文且允许连接 `ws://` 自建中继。
+- 安卓与 iOS 包由 `.github/workflows/mobile-build.yml` 在 GitHub Actions 自动构建（无需本机装 Android Studio 或 Mac）；安卓 APK 使用仓库 Secrets 中的发布密钥签名并通过 `apksigner` 校验，iOS 产出验证包含完整前端资源的未签名 IPA。
+
+```bash
+# 本机一键重跑双端原生桥测试（模拟 Android/iOS 桥接口读写真实磁盘，经本地中继互传并校验 SHA-256）
+npm run test:e2e:mobile
+```
 
 ## 连接原理与网络说明
 
@@ -134,6 +172,7 @@ npm run test:e2e     # Electron 端到端自测：两个窗口真实互传 8MB �
 npm run test:e2e:relay       # 自建中继链路自测（脚本内自动起服务；CD_E2E_MODE=auto 测自动降级）
 npm run test:e2e:regression  # Electron 三窗口综合回归（混合文件哈希、同名、第三人隔离、取消、重连、设置、桌面零统计）
 npm run test:e2e:web         # 网页版冒烟测试（CSP、连接码分配、网页统计脚本只在网页加载）
+npm run test:e2e:mobile      # 安卓/iOS 原生桥端到端自测：真实磁盘流式互传 + 接收确认 + SHA-256 校验
 npm run package:server       # 生成可独立部署的 CrossDrop-Server-<版本>.zip
 npm run assets       # 重新生成图标、从 node_modules 复制 peerjs.min.js
 npm run dist         # 打包 Windows 安装程序，产物在 dist/
@@ -156,17 +195,19 @@ electron/         主进程：窗口、设置存储、接收文件落盘、IPC
   main.js
   receiver.js     桌面端流式落盘（.part 临时文件、偏移切片写入、原子改名与清理）
   preload.js      仅暴露必要 API（contextIsolation + sandbox）
-src/              渲染层（桌面端与网页版共用同一套代码）
+src/              渲染层（桌面端、原生手机 App 与网页版共用同一套代码）
   index.html
   styles.css
   app.js          界面与状态
   transfer.js     配对、数据通道、分片文件协议、ACK 确认、直连失败转中继
   relay-link.js   自建服务通道（持久连接控制器 + 每次配对独立会话）
-  platform.js     桌面/浏览器能力适配（保存方式、设置存储）
-  web-extras.js   仅网页版加载的访问统计脚本（检测到桌面端立即跳过）
+  platform.js     桌面 / 原生手机桥（Android/iOS 流式读写 RPC）/ 浏览器能力适配
+  web-extras.js   仅网页版加载的访问统计脚本（检测到桌面端或原生 App 立即跳过）
   vendor/         第三方前端库（peerjs.min.js，MIT）
+android/          Android 原生壳工程（Kotlin：本地 Web 服务、桥接读写、MediaStore/SAF、前台保活）
+ios/              iOS 原生壳工程（Swift + XcodeGen：WKWebView、桥接流式读写、安全作用域书签）
 server/           自建服务：信令 + 中继二合一（Node + ws，可独立部署）
-tests/            纯 Node 单元与集成测试
+tests/            纯 Node 单元与集成测试（含 mobile-bridge 测试）与 e2e-mobile 原生桥端到端测试
 build/            图标（由 scripts/make-icon.js 用代码绘制）与 NSIS 安装/卸载脚本
 scripts/          端到端测试、截图、服务端打包、图标与资源准备
 ```
@@ -183,7 +224,8 @@ scripts/          端到端测试、截图、服务端打包、图标与资源�
 
 - **同一时间只支持 1 对活跃会话**（一个发送方 ↔ 一个接收方），第三人同时接入会被提示对方正忙。
 - 不支持断点续传、不支持多路并发传输。
-- 网页版接收超大文件受浏览器内存限制（桌面版无此限制）。
+- 网页版接收超大文件受浏览器 Blob 内存限制（桌面版与原生手机 App 无此限制）。
+- iOS 原生版受苹果系统限制：免费 Apple ID 侧载 7 天需续签，且传输大文件时需保持 App 在前台亮屏（App 会自动防息屏）。
 - 传输速度取决于两端带宽与 NAT 路径，跨省家宽通常在 1–10 MB/s；走中继时速度受服务器带宽限制。
 - 跨网「一定能连上」的前提是：能打洞成功，或者有一个双方都能访问的自建服务。没有任何中继服务器时，严格 NAT 之间无法直连，这是网络层限制，不是客户端能绕过的。
 

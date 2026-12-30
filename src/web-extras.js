@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   if (window.crossdrop && window.crossdrop.isDesktop) return;
+  if (window.__CROSSDROP_NATIVE__ || window.CDNativeAndroid || window.__CROSSDROP_IOS_NATIVE__) return;
   if (window.__crossdropWebExtrasLoaded) return;
   window.__crossdropWebExtrasLoaded = true;
 

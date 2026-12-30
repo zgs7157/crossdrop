@@ -7,3 +7,12 @@ Thumbs.db
 release-server/
 CrossDrop-Server-*.zip
 upload-result.json
+# 手机原生工程构建产物与本地签名密钥（绝不入库）
+keys/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/web/
+ios/CrossDrop.xcodeproj/
+ios/build/
+ios/Resources/web/

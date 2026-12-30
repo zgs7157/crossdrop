@@ -202,8 +202,8 @@
       row.dataset.id = item.id;
       row.dataset.state = item.state;
       row.dataset.active = item.state === 'receiving' ? 'true' : 'false';
-      const action = item.state === 'done' && P.isDesktop
-        ? '<button class="item-action open" title="打开所在文件夹" aria-label="打开所在文件夹">' + ICON_FOLDER + '</button>'
+      const action = item.state === 'done' && (P.isDesktop || P.isNativeMobile)
+        ? '<button class="item-action open" title="' + (P.isNativeMobile ? '打开文件' : '打开所在文件夹') + '" aria-label="' + (P.isNativeMobile ? '打开文件' : '打开所在文件夹') + '">' + ICON_FOLDER + '</button>'
         : '';
       row.innerHTML =
         ICON_FILE +
@@ -368,6 +368,7 @@
   }
 
   function handleEvent(type, payload) {
+    if (P.isNativeMobile) P.onTransferEvent(type, payload);
     switch (type) {
       case 'status': {
         const map = { connected: 'connected', error: 'error', boot: 'boot', ready: 'ready', busy: 'busy' };
@@ -649,9 +650,11 @@
 
   /* ------------------------------------------------------------ 设置面板 */
 
+  function canPickSaveDir() { return !!(state.info && (state.info.desktop || state.info.nativeMobile)); }
+
   function fillSettingsForm() {
     const settings = state.settings;
-    el('inpSaveDir').value = state.info.desktop ? (settings.saveDir || '') : '浏览器默认下载目录';
+    el('inpSaveDir').value = canPickSaveDir() ? (settings.saveDir || '') : '浏览器默认下载目录';
     el('inpSignalMode').value = settings.signalMode || 'cloud';
     el('inpSignalHost').value = settings.signalHost || '';
     el('inpSignalPort').value = settings.signalPort || 443;
@@ -666,11 +669,11 @@
     el('inpLinkMode').value = settings.linkMode || 'auto';
     syncAutoAcceptUI(settings.autoAccept === true);
     el('customSignal').hidden = (settings.signalMode || 'cloud') !== 'custom';
-    el('saveDirField').hidden = !state.info.desktop;
+    el('saveDirField').hidden = !canPickSaveDir();
   }
 
   function updateSavePathUI() {
-    const text = state.settings.saveDir || (state.info.desktop ? '—' : '浏览器默认下载目录');
+    const text = state.settings.saveDir || (canPickSaveDir() ? '—' : '浏览器默认下载目录');
     el('savePath').textContent = text;
     el('savePath').title = text;
   }
@@ -711,20 +714,35 @@
 
   /* ------------------------------------------------------------ 绑定 */
 
+  async function pickViaNative(isFolder) {
+    try {
+      const files = await P.pickNativeFiles(isFolder);
+      if (files && files.length) addFiles(files, '');
+    } catch (error) {
+      toast('选择文件失败：' + (error && error.message ? error.message : '未知错误'), 'error');
+    }
+  }
+
   function bind() {
     el('btnPick').addEventListener('click', function (event) {
       event.stopPropagation();
-      el('fileInput').click();
+      if (P.isNativeMobile) pickViaNative(false);
+      else el('fileInput').click();
     });
     el('btnPickFolder').addEventListener('click', function (event) {
       event.stopPropagation();
-      el('folderInput').click();
+      if (P.isNativeMobile) pickViaNative(true);
+      else el('folderInput').click();
     });
-    el('dropzone').addEventListener('click', function () { el('fileInput').click(); });
+    el('dropzone').addEventListener('click', function () {
+      if (P.isNativeMobile) pickViaNative(false);
+      else el('fileInput').click();
+    });
     el('dropzone').addEventListener('keydown', function (event) {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        el('fileInput').click();
+        if (P.isNativeMobile) pickViaNative(false);
+        else el('fileInput').click();
       }
     });
     el('fileInput').addEventListener('change', function (event) {
@@ -843,6 +861,7 @@
       }
       state.queue = [];
       renderQueue();
+      if (P.isNativeMobile) P.releaseNativeTokens();
       updateTotals();
     });
 
@@ -878,6 +897,11 @@
     });
 
     el('btnOpenWebLink').addEventListener('click', async function () {
+      if (P.isNativeMobile) {
+        // 交给原生 WebView 拦截并用系统浏览器打开（window.open 在手机 WebView 常被静默拦截）
+        window.location.href = RELEASES_URL;
+        return;
+      }
       if (!state.info.desktop) {
         window.open(RELEASES_URL, '_blank', 'noopener');
         return;
@@ -893,6 +917,7 @@
 
     window.addEventListener('beforeunload', function () {
       if (state.engine) state.engine.destroy();
+      if (P.isNativeMobile) P.releaseNativeTokens();
     });
   }
 
@@ -904,12 +929,20 @@
     state.info = init.info;
     syncAutoAcceptUI(state.settings.autoAccept === true);
 
-    el('savePath').textContent = state.info.desktop ? (state.settings.saveDir || '—') : '浏览器默认下载目录';
+    el('savePath').textContent = canPickSaveDir() ? (state.settings.saveDir || '—') : '浏览器默认下载目录';
     el('savePath').title = el('savePath').textContent;
     el('versionText').textContent = 'CrossDrop ' + state.info.version + ' · ' + state.info.platform;
-    el('btnSaveDir').hidden = !state.info.desktop;
+    el('btnSaveDir').hidden = !canPickSaveDir();
     el('btnOpenWebLink').hidden = false;
-    el('btnOpenWebLink').textContent = state.info.desktop ? '手机/网页版入口' : '获取桌面版';
+    el('btnOpenWebLink').textContent = state.info.desktop ? '手机/网页版入口' : (P.isNativeMobile ? '下载电脑版' : '获取桌面版');
+
+    if (P.isNativeMobile) {
+      const hint = document.querySelector('.drop-sub');
+      if (hint) {
+        const node = hint.firstChild;
+        if (node && node.nodeType === 3) node.textContent = P.nativePlatform === 'ios' ? '原生直读磁盘 · 大文件请保持屏幕常亮' : '原生直读磁盘 · 支持锁屏后台传输';
+      }
+    }
 
     if (!window.Peer) {
       setStatus('error', '传输组件缺失');

@@ -289,6 +289,12 @@ img { display: block; max-width: 100%; }
 .dl-card .btn { margin-top: auto; width: 100%; }
 .dl-extra { margin-top: 12px; text-align: center; font-size: 12px; color: var(--ink-3); }
 .dl-extra a { color: var(--mint-bright); text-decoration: underline; text-underline-offset: 3px; }
+.mobile-guide { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 28px 30px; background: var(--surface); }
+.mobile-guide h4 { margin: 0 0 12px; font-size: 17px; color: var(--ink); }
+.mobile-guide ol, .mobile-guide ul { margin: 0; padding-left: 20px; font-size: 13.5px; color: var(--ink-2); line-height: 1.85; }
+.mobile-guide .warn-line { margin-top: 12px; font-size: 12.5px; color: #f4c87a; line-height: 1.7; }
+.mobile-guide code { font-family: var(--mono); font-size: 12px; color: var(--mint-bright); background: rgba(31, 209, 176, 0.1); padding: 2px 6px; border-radius: 5px; }
+@media (max-width: 1020px) { .mobile-guide { grid-template-columns: 1fr; } }
 
 /* 自建服务代码块 */
 .server-box { margin-top: 26px; border-radius: var(--radius-lg); border: 1px solid var(--line-strong); background: rgba(5, 18, 14, 0.85); padding: 26px 28px; display: grid; grid-template-columns: 1fr 1.2fr; gap: 28px; align-items: center; }
@@ -336,7 +342,6 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
   .hero-lead { max-width: none; }
   .feat-grid, .dl-grid, .steps-grid { grid-template-columns: 1fr 1fr; }
   .server-box { grid-template-columns: 1fr; }
-  .dl-card:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 720px) {
   .container { padding: 0 18px; }
@@ -378,7 +383,7 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
     </nav>
     <div class="nav-actions">
       <a class="btn btn-ghost btn-sm" href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">网页版直达</a>
-      <a class="btn btn-primary btn-sm" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Setup-1.1.0.exe" data-latest-win>下载 Windows 版</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Setup-1.2.0.exe" data-latest-win>下载 Windows 版</a>
       <button class="menu-btn" id="menuBtn" aria-label="打开菜单" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     </div>
   </div>
@@ -389,14 +394,14 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
   <div class="hero-glow"></div>
   <div class="container hero-grid">
     <div>
-      <a class="release-pill" href="https://github.com/zgs7157/crossdrop/releases/tag/v1.1.0" target="_blank" rel="noopener">
-        <b data-latest-ver>v1.1.0</b> 新版发布 · 新增「是否确认接收」
+      <a class="release-pill" href="https://github.com/zgs7157/crossdrop/releases/tag/v1.2.0" target="_blank" rel="noopener">
+        <b data-latest-ver>v1.2.0</b> 新版发布 · 安卓 / iOS 原生 App 上线
         <span aria-hidden="true">→</span>
       </a>
       <h1>不连同一个 Wi-Fi，<br><span class="grad">跨网也能直接送达。</span></h1>
       <p class="hero-lead">CrossDrop 跨网快传在电脑与电脑、电脑与手机之间点对点互传文件。8 位连接码免注册配对；能打通就 WebRTC 加密直连，打不通自动改走你自己部署的中继服务——文件不落第三方云。</p>
       <div class="hero-cta">
-        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Setup-1.1.0.exe" data-latest-win>
+        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Setup-1.2.0.exe" data-latest-win>
           <svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 19h15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           下载 Windows 版 <span data-latest-ver>v1.1.0</span>
         </a>
@@ -579,33 +584,59 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
     <div class="sec-head center reveal">
       <span class="eyebrow">获取 CrossDrop</span>
       <h2 class="sec-title">选一种适合你的方式开始</h2>
-      <p class="sec-desc">全部免费开源（MIT）。桌面端和网页版通过连接码互通，也可以在自建的同一个中继服务下会合。</p>
+      <p class="sec-desc">全部免费开源（MIT）。桌面、安卓原生 App、iOS 原生 App 和网页版共用同一套 8 位连接码，互通互传。</p>
     </div>
     <div class="dl-grid">
       <article class="dl-card featured reveal">
-        <span class="dl-badge">推荐电脑端 · <span data-latest-ver>v1.1.0</span></span>
+        <span class="dl-badge">推荐电脑端 · <span data-latest-ver>v1.2.0</span></span>
         <h3>Windows 桌面版</h3>
-        <p class="dl-desc">Windows 10 / 11（64 位）原生桌面应用，安装包约 81.7 MB，接收边下边写盘不占内存。</p>
+        <p class="dl-desc">Windows 10 / 11（64 位）桌面应用，接收边下边写盘，几十 GB 大文件也不占内存。</p>
         <ul class="dl-list">
           <li>支持几十 GB 大文件与整文件夹传输</li>
           <li>.part 原子落盘 + 逐文件 ACK 落盘确认</li>
           <li>不创建桌面/开始菜单快捷方式</li>
         </ul>
-        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Setup-1.1.0.exe" data-latest-win>下载安装包 .exe</a>
+        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Setup-1.2.0.exe" data-latest-win>下载安装包 .exe</a>
         <div class="dl-extra"><a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">查看 Release 更新日志</a></div>
       </article>
 
       <article class="dl-card reveal">
-        <span class="dl-badge">手机 / 临时电脑 · 免安装</span>
+        <span class="dl-badge">安卓 10+ · 原生直写磁盘</span>
+        <h3>Android 手机版</h3>
+        <p class="dl-desc">原生 APK，直接读写手机存储，不再受浏览器内存与 Blob 大小限制。</p>
+        <ul class="dl-list">
+          <li>默认存到「下载/CrossDrop」，也可自选目录</li>
+          <li>传输期间锁屏或切后台继续传（前台服务保活）</li>
+          <li>支持几十 GB 大文件、整文件夹与接收确认</li>
+        </ul>
+        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Android-1.2.0.apk" data-latest-apk>下载安卓安装包 .apk</a>
+        <div class="dl-extra">自签名证书（非商店上架）：SHA-256 指纹见下方安装说明</div>
+      </article>
+
+      <article class="dl-card reveal">
+        <span class="dl-badge">iPhone / iPad · 侧载安装</span>
+        <h3>iOS 手机版</h3>
+        <p class="dl-desc">原生 IPA（未签名，需用你的 Apple ID 免费签名侧载），流式写盘不占内存。</p>
+        <ul class="dl-list">
+          <li>收到的文件直接在系统「文件」App 里可见</li>
+          <li>传输期间自动防息屏，请保持 App 在前台</li>
+          <li>用 Sideloadly 在 Windows 上 3 分钟装好</li>
+        </ul>
+        <a class="btn btn-ghost" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-iOS-1.2.0-unsigned.ipa" data-latest-ios>下载未签名 IPA</a>
+        <div class="dl-extra">免费 Apple ID 签名 7 天有效，到期续签即可</div>
+      </article>
+
+      <article class="dl-card reveal">
+        <span class="dl-badge">临时设备 · 免安装</span>
         <h3>网页版</h3>
-        <p class="dl-desc">iPhone、安卓手机、Mac 或另一台没装软件的电脑，打开浏览器就能互传。</p>
+        <p class="dl-desc">不装任何 App 的临时电脑、Mac 或手机，打开浏览器就能快速互传中小文件。</p>
         <ul class="dl-list">
           <li>地址：<span style="font-family:var(--mono);color:var(--mint-bright)">zgs7157.github.io/crossdrop</span></li>
-          <li>同样可以接收确认、走自建中继</li>
+          <li>同样支持接收确认、走自建中继</li>
           <li>收到的文件由浏览器下载保存</li>
         </ul>
         <a class="btn btn-ghost" href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">在新标签页打开网页版</a>
-        <div class="dl-extra">超大文件建议改用桌面版（网页版受浏览器内存限制）</div>
+        <div class="dl-extra">超大文件请改用桌面版或手机原生 App（网页版受浏览器内存限制）</div>
       </article>
 
       <article class="dl-card reveal">
@@ -617,9 +648,31 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
           <li>信令 + 中继二合一，支持口令鉴权</li>
           <li>支持 wss://、一对一防串线、背压保护</li>
         </ul>
-        <a class="btn btn-ghost" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Server-1.1.0.zip" data-latest-srv>下载服务端包 .zip</a>
+        <a class="btn btn-ghost" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Server-1.2.0.zip" data-latest-srv>下载服务端包 .zip</a>
         <div class="dl-extra"><a href="https://github.com/zgs7157/crossdrop/tree/main/server" target="_blank" rel="noopener">服务端源码与说明</a></div>
       </article>
+    </div>
+
+    <div class="mobile-guide reveal">
+      <div>
+        <h4>安卓原生版：安装与使用</h4>
+        <ul>
+          <li>下载 <code>CrossDrop-Android-*.apk</code> 后直接点击安装；若提示未知来源，按系统引导允许本次浏览器/文件管理器安装即可。</li>
+          <li>证书 SHA-256 指纹：<code>D3:9EA6AA:C113:EED6:D4A3:4910:F26F:9B0F:F1EA:314D:6F10:7443:B391:E8CF:CA4D:D9AE</code></li>
+          <li>默认保存位置为手机存储 <code>Download/CrossDrop/</code>（文件管理器与系统相册/下载页直接可见）；也可在设置里自选文件夹。</li>
+          <li>原生层每次只按 64KB 切片直读磁盘、流式写入 <code>.part</code>，核对字节数后才正式发布，几十 GB 文件也不占内存。</li>
+        </ul>
+      </div>
+      <div>
+        <h4>iOS 原生版：Sideloadly 免费侧载（无需 Mac）</h4>
+        <ol>
+          <li>电脑装 <a href="https://sideloadly.io/" target="_blank" rel="noopener" style="color:var(--mint-bright)">Sideloadly</a> 与 iTunes（非微软商店版更稳），手机数据线连电脑。</li>
+          <li>打开 Sideloadly，把下载的 <code>CrossDrop-iOS-*-unsigned.ipa</code> 拖入，填入你的 Apple ID 点 Start 签名安装。</li>
+          <li>在 iPhone 上进入「设置 → 通用 → VPN 与设备管理」信任你的开发者证书，然后打开桌面上的 CrossDrop。</li>
+          <li>收到的文件在「文件」App → 我的 iPhone → CrossDrop → CrossDrop 中，可直接分享、AirDrop 或连电脑拷贝。</li>
+        </ol>
+        <div class="warn-line">注意：免费 Apple ID 侧载有效期 7 天（到期用 Sideloadly 重新签一次或配合 AltStore/SideStore 续签，最多同时 3 个侧载 App）；受 iOS 系统限制，传输期间请保持 App 在前台（App 会自动阻止息屏）。</div>
+      </div>
     </div>
 
     <!-- ===== 自建服务配置 ===== -->
@@ -841,7 +894,7 @@ node index.js --port 9000 --token 你的口令
     });
   });
 
-  /* 自动读取 GitHub 最新 Release 更新下载链接（失败保留 v1.1.0 默认直链） */
+  /* 自动读取 GitHub 最新 Release 更新下载链接（失败保留 v1.2.0 默认直链） */
   if (typeof fetch === 'function') {
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timeout = setTimeout(function () { if (controller) controller.abort(); }, 5000);
@@ -851,11 +904,16 @@ node index.js --port 9000 --token 你的口令
         clearTimeout(timeout);
         if (!data || !data.tag_name || data.prerelease || data.draft) return;
         var assets = data.assets || [];
-        var winAsset = assets.filter(function (a) { return /^CrossDrop-Setup-.*\.exe$/i.test(a.name); })[0];
-        var srvAsset = assets.filter(function (a) { return /^CrossDrop-Server-.*\.zip$/i.test(a.name); })[0];
+        function pickAsset(re) { return assets.filter(function (a) { return re.test(a.name); })[0]; }
+        var winAsset = pickAsset(/^CrossDrop-Setup-.*\.exe$/i);
+        var srvAsset = pickAsset(/^CrossDrop-Server-.*\.zip$/i);
+        var apkAsset = pickAsset(/^CrossDrop-Android-.*\.apk$/i);
+        var iosAsset = pickAsset(/^CrossDrop-iOS-.*-unsigned\.ipa$/i);
         document.querySelectorAll('[data-latest-ver]').forEach(function (el) { el.textContent = data.tag_name; });
         if (winAsset) document.querySelectorAll('[data-latest-win]').forEach(function (el) { el.href = winAsset.browser_download_url; });
         if (srvAsset) document.querySelectorAll('[data-latest-srv]').forEach(function (el) { el.href = srvAsset.browser_download_url; });
+        if (apkAsset) document.querySelectorAll('[data-latest-apk]').forEach(function (el) { el.href = apkAsset.browser_download_url; });
+        if (iosAsset) document.querySelectorAll('[data-latest-ios]').forEach(function (el) { el.href = iosAsset.browser_download_url; });
       })
       .catch(function () {});
   }

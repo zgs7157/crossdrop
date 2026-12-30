@@ -1,7 +1,7 @@
 {
   "name": "crossdrop",
   "productName": "CrossDrop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "CrossDrop 跨网快传：两台电脑或手机之间跨局域网、跨地区直接互传文件的桌面工具（WebRTC 点对点直连 + 自建服务中继）。",
   "author": "zgs7157",
   "license": "MIT",
@@ -21,6 +21,7 @@
     "test:e2e:relay": "electron scripts/e2e-relay.js",
     "test:e2e:regression": "electron scripts/e2e-regression.js",
     "test:e2e:web": "electron scripts/e2e-web.js",
+    "test:e2e:mobile": "electron tests/e2e-mobile/run-mobile-e2e.js",
     "package:server": "node scripts/package-server.js",
     "assets": "node scripts/prepare-assets.js",
     "dist": "node scripts/prepare-assets.js && electron-builder --win nsis"

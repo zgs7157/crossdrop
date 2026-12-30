@@ -737,3 +737,4 @@ a { color: var(--primary-deep); }
   background: rgba(15, 169, 142, 0.09);
 }
 
+.link-btn.link-plain { text-decoration: none; }
