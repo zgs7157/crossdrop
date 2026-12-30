@@ -399,7 +399,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, UIDocumentPickerDele
     private func customSaveFolder() -> URL? {
         guard let bm = defaults.data(forKey: "saveBookmark") else { return nil }
         do {
-            let url = try URL(resolvingBookmarkData: bm, options: [], relativeTo: nil, bookmarkDataIsStale: nil)
+            var isStale = false
+            let url = try URL(resolvingBookmarkData: bm, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale)
             if FileManager.default.fileExists(atPath: url.path) { return url }
             return nil
         } catch {

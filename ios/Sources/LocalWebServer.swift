@@ -104,7 +104,7 @@ final class LocalWebServer {
             if let data = try? Data(contentsOf: fileUrl) { return data }
         }
         // 2. 兼容平坦资源目录
-        if let path = Bundle.main.path(forResource: relativePath, ofType: nil, subdirectory: "web") {
+        if let path = Bundle.main.path(forResource: relativePath, ofType: nil, inDirectory: "web") {
             return try? Data(contentsOf: URL(fileURLWithPath: path))
         }
         if !relativePath.contains("/") {

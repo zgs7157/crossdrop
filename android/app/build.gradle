@@ -4,19 +4,21 @@ plugins {
 }
 
 def ksPath = System.getenv('KEYSTORE_FILE')
-def releaseSigning = null
-if (ksPath != null && !ksPath.isEmpty()) {
-    releaseSigning = signingConfigs.create('releaseKey') {
-        storeFile file(ksPath)
-        storePassword System.getenv('KEYSTORE_PASSWORD') ?: ''
-        keyAlias System.getenv('KEY_ALIAS') ?: 'crossdrop'
-        keyPassword System.getenv('KEY_PASSWORD') ?: ''
-    }
-}
 
 android {
     namespace 'com.zgs7157.crossdrop'
     compileSdk 34
+
+    signingConfigs {
+        if (ksPath != null && !ksPath.isEmpty()) {
+            create('releaseKey') {
+                storeFile file(ksPath)
+                storePassword System.getenv('KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('KEY_ALIAS') ?: 'crossdrop'
+                keyPassword System.getenv('KEY_PASSWORD') ?: ''
+            }
+        }
+    }
 
     defaultConfig {
         applicationId 'com.zgs7157.crossdrop'
@@ -30,8 +32,8 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            if (releaseSigning != null) {
-                signingConfig releaseSigning
+            if (ksPath != null && !ksPath.isEmpty()) {
+                signingConfig signingConfigs.getByName('releaseKey')
             }
         }
     }
