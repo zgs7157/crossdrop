@@ -178,10 +178,17 @@
 
   function syncKeepAwake() {
     if (!IS_NATIVE_MOBILE) return;
-    const want = sendingBatch || activeRecvIds.size > 0;
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const want = sendingBatch || activeRecvIds.size > 0 || !hidden;
     if (want === lastAwake) return;
     lastAwake = want;
     nativeCall('setKeepAwake', { active: want }, 15000).catch(function () {});
+  }
+
+  if (IS_NATIVE_MOBILE && typeof document !== 'undefined' && typeof global.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', syncKeepAwake);
+    global.addEventListener('pageshow', syncKeepAwake);
+    global.addEventListener('pagehide', syncKeepAwake);
   }
 
   function onTransferEvent(type, payload) {
@@ -214,6 +221,7 @@
         saved = {};
       }
       settings = Object.assign(webDefaults(), saved || {});
+      syncKeepAwake();
       info = {
         desktop: false,
         nativeMobile: true,

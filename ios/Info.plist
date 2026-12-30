@@ -43,5 +43,7 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>需要访问本地网络以连接同一 Wi-Fi 下的设备和自建中继服务。</string>
 </dict>
 </plist>

@@ -915,6 +915,12 @@
       window.open(WEB_URL, '_blank', 'noopener');
     });
 
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && state.engine && state.engine.resume) state.engine.resume();
+    });
+    window.addEventListener('pageshow', function () {
+      if (state.engine && state.engine.resume) state.engine.resume();
+    });
     window.addEventListener('beforeunload', function () {
       if (state.engine) state.engine.destroy();
       if (P.isNativeMobile) P.releaseNativeTokens();

@@ -94,6 +94,8 @@ function makeSandbox(platformKind) {
     });
   }
 
+  const docListeners = {};
+  const winListeners = {};
   const sandbox = {
     console,
     setTimeout,
@@ -109,7 +111,16 @@ function makeSandbox(platformKind) {
     String,
     localStorage: { getItem: () => null, setItem: () => {} },
     navigator: { userAgent: platformKind === 'android' ? 'Mozilla/5.0 (Linux; Android 14) CrossDropAndroid' : 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) CrossDropiOS' },
-    document: { createElement: () => ({ setAttribute: () => {} }), head: { appendChild: () => { throw new Error('web-extras should not inject script on native mobile'); } }, readyState: 'complete', addEventListener: () => {} }
+    document: {
+      visibilityState: 'visible',
+      createElement: () => ({ setAttribute: () => {} }),
+      head: { appendChild: () => { throw new Error('web-extras should not inject script on native mobile'); } },
+      readyState: 'complete',
+      addEventListener: (ev, fn) => { (docListeners[ev] = docListeners[ev] || []).push(fn); }
+    },
+    addEventListener: (ev, fn) => { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+    _docListeners: docListeners,
+    _winListeners: winListeners
   };
   sandbox.window = sandbox;
   if (platformKind === 'android') {
@@ -191,20 +202,31 @@ module.exports = function register(registerTest) {
       assert.strictEqual(Buffer.concat(Object.values(sessions)[1].chunks).length, 50);
     });
 
-    registerTest(`mobile-bridge (${kind}): 传输保活状态合并无重复抖动`, async () => {
+    registerTest(`mobile-bridge (${kind}): 前台保活、退后台释放与传输状态合并无重复抖动`, async () => {
       const { sandbox, keepAwakeLog } = makeSandbox(kind);
       const P = sandbox.CDPlatform;
       await P.init();
+      await new Promise((r) => setTimeout(r, 60));
+      // 初始化后前台保持亮屏（true 只调用一次）
+      assert.deepStrictEqual(keepAwakeLog, [true]);
       P.onTransferEvent('send-batch-start', {});
       P.onTransferEvent('send-batch-start', {});
       P.onTransferEvent('recv-start', { id: 'a' });
       P.onTransferEvent('send-batch-end', {});
       P.onTransferEvent('recv-end', { id: 'a' });
-      P.onTransferEvent('recv-end', { id: 'a' });
-      P.onTransferEvent('recv-start', { id: 'b' });
       P.onTransferEvent('disconnected', {});
-      await new Promise((r) => setTimeout(r, 80));
-      assert.deepStrictEqual(keepAwakeLog, [true, false, true, false]);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.deepStrictEqual(keepAwakeLog, [true]);
+      // 退到后台：释放防息屏
+      sandbox.document.visibilityState = 'hidden';
+      (sandbox._docListeners.visibilitychange || []).forEach((fn) => fn());
+      await new Promise((r) => setTimeout(r, 60));
+      assert.deepStrictEqual(keepAwakeLog, [true, false]);
+      // 回到前台：恢复防息屏
+      sandbox.document.visibilityState = 'visible';
+      (sandbox._docListeners.visibilitychange || []).forEach((fn) => fn());
+      await new Promise((r) => setTimeout(r, 60));
+      assert.deepStrictEqual(keepAwakeLog, [true, false, true]);
     });
   }
 };

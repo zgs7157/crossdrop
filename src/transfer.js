@@ -396,7 +396,7 @@
           const now = Date.now();
           if (now - peerUnavailableAt > 2500) {
             peerUnavailableAt = now;
-            notice('warn', canRelayNow() ? '直连未找到对方，尝试通过自建服务连接…' : '对方不在线，或连接码输入有误');
+            notice('warn', canRelayNow() ? '直连未找到对方，尝试通过自建服务连接…' : '对方暂时不可达：请确认对方屏幕亮着、App 在前台且右上角显示“就绪”');
           }
           if (relayFallbackTimer && connectTarget) {
             clearTimeout(relayFallbackTimer);
@@ -674,6 +674,11 @@
       const previous = conn;
       conn = dataConnection;
       conn.kind = linkKind;
+
+      if (!dataConnection.open) {
+        status('busy', outgoing ? '正在建立直连通道…' : '对方正在接入，正在建立通道…');
+        if (!outgoing) notice('info', '有设备正在尝试连接你，正在建立通道…');
+      }
 
       if (relayFallbackTimer) {
         clearTimeout(relayFallbackTimer);
@@ -1317,8 +1322,22 @@
       peer = null;
     }
 
+    function resume() {
+      if (destroyed) return;
+      if (conn && conn.open) return;
+      if (peer) {
+        if (peer.disconnected) {
+          status('boot', '正在恢复信令连接…');
+          try { peer.reconnect(); } catch { rebuildPeer(); }
+        } else if (!peer.open && !starting) {
+          scheduleRebuild();
+        }
+      }
+    }
+
     return {
       start: start,
+      resume: resume,
       connect: connectTo,
       sendFiles: sendFiles,
       cancelSend: cancelSend,

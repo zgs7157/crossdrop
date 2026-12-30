@@ -8,6 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private var bridge: NativeBridge?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        application.isIdleTimerDisabled = true
         let bg = UIColor(red: 243.0/255.0, green: 250.0/255.0, blue: 248.0/255.0, alpha: 1.0)
 
         let server = LocalWebServer()
