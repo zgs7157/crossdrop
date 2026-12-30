@@ -15,7 +15,7 @@ permissions:
 jobs:
   android:
     name: Android APK (release)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +34,19 @@ jobs:
 
       - name: Ensure Android SDK 34 & build-tools
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -la "$ANDROID_HOME" || true
+          if [ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" ] || [ ! -f "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -n 1)
+            if [ -z "$SDKMANAGER" ]; then SDKMANAGER=$(find /opt /usr/local -name sdkmanager -type f 2>/dev/null | head -n 1); fi
+            echo "Found sdkmanager: $SDKMANAGER"
+            if [ -z "$SDKMANAGER" ]; then echo "sdkmanager not found anywhere"; exit 1; fi
+            yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
+            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0"
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          ls -l "$ANDROID_HOME/platforms/android-34/android.jar" "$ANDROID_HOME/build-tools/34.0.0/apksigner"
 
       - name: Decode release keystore
         env:
@@ -95,7 +106,7 @@ jobs:
 
   ios:
     name: iOS unsigned IPA
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
