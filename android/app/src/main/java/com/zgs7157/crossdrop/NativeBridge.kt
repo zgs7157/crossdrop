@@ -34,7 +34,7 @@ class NativeBridge(private val activity: MainActivity, private val webView: WebV
 
     private class HandleHolder {
         var pfd: ParcelFileDescriptor? = null
-        var channel: SeekableByteChannel? = null
+        var channel: java.nio.channels.FileChannel? = null
         fun close() {
             try { channel?.close() } catch (_: Exception) {}
             try { pfd?.close() } catch (_: Exception) {}
@@ -342,9 +342,10 @@ class NativeBridge(private val activity: MainActivity, private val webView: WebV
             .put("name", meta.name)
             .put("size", meta.size)
             .put("type", meta.type)
+            .put("rel", "")
     }
 
-    private fun getHandle(token: String, uri: Uri): SeekableByteChannel {
+    private fun getHandle(token: String, uri: Uri): java.nio.channels.FileChannel {
         synchronized(handleLock) {
             val existing = handleMap[token]
             if (existing != null && existing.channel != null) return existing.channel!!
