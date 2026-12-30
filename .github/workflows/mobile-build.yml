@@ -124,7 +124,13 @@ jobs:
 
       - name: Install XcodeGen
         run: |
-          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          mkdir -p "$RUNNER_TEMP/xg"
+          curl -fL --retry 3 --max-time 90 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          ditto -x -k "$RUNNER_TEMP/xcodegen.zip" "$RUNNER_TEMP/xg"
+          XG_BIN="$(find "$RUNNER_TEMP/xg" -type f -name xcodegen | head -n 1)"
+          chmod +x "$XG_BIN"
+          echo "XG_BIN=$XG_BIN" >> "$GITHUB_ENV"
+          "$XG_BIN" --version
           xcodebuild -version
 
       - name: Prepare web assets inside iOS bundle resources
@@ -136,7 +142,7 @@ jobs:
 
       - name: Generate Xcode project and build device app (unsigned)
         run: |
-          xcodegen generate --spec ios/project.yml
+          "$XG_BIN" generate --spec ios/project.yml
           cd ios
           xcodebuild \
             -project CrossDrop.xcodeproj \
