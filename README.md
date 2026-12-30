@@ -2,6 +2,8 @@
 
 在两台电脑、或电脑与手机之间**跨局域网、跨地区**直接互传文件。
 
+> **官网介绍与下载**：[crossdrop-613.pages.dev](https://crossdrop-613.pages.dev/) ｜ **网页版直达**：[zgs7157.github.io/crossdrop](https://zgs7157.github.io/crossdrop/)
+
 不需要同一个 Wi-Fi，不需要注册账号：一方显示 8 位连接码，另一方输入这个码即可互传。能打洞就走 WebRTC 点对点加密直连；打不通时自动改走**你自己部署的** CrossDrop 服务（信令 + 中继二合一），不依赖任何第三方中继云、服务器不落盘。
 
 ![CrossDrop 空闲状态](docs/screenshot-1-idle.png)

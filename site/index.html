@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrossDrop 跨网快传 — 不连同一个 Wi-Fi，也能把文件直接送到</title>
+<meta name="description" content="CrossDrop 跨网快传：8 位连接码配对，WebRTC 点对点加密直连，连不上自动改走你自己的自建中继服务。默认开启接收确认，桌面端流式落盘不残留半截文件，开源免费无捆绑。">
+<meta name="theme-color" content="#061613">
+<meta property="og:type" content="website">
+<meta property="og:title" content="CrossDrop 跨网快传 — 跨局域网、跨地区文件互传">
+<meta property="og:description" content="8 位连接码配对 · WebRTC 加密直连 · 自建服务兜底 · 接收方确认后才开传。">
+<meta property="og:url" content="https://crossdrop-613.pages.dev/">
+<meta property="og:image" content="https://crossdrop-613.pages.dev/assets/screenshot-4-confirm.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='16' fill='%230FA98E'/%3E%3Cpath d='M17 32h28M33 21l11 11-11 11' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #061613;
+  --bg-soft: #0a201b;
+  --surface: rgba(15, 43, 36, 0.62);
+  --surface-solid: #0d261f;
+  --surface-hover: rgba(24, 62, 51, 0.72);
+  --line: rgba(96, 224, 195, 0.14);
+  --line-strong: rgba(96, 224, 195, 0.3);
+  --mint: #1fd1b0;
+  --brand: #0fa98e;
+  --mint-bright: #7ef5dc;
+  --ink: #ecfaf5;
+  --ink-2: #b1d3c8;
+  --ink-3: #7da598;
+  --warn: #f5c97b;
+  --danger: #f38b6d;
+  --radius-lg: 24px;
+  --radius-md: 16px;
+  --radius-sm: 11px;
+  --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --shadow-lg: 0 32px 80px -24px rgba(0, 0, 0, 0.6);
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+body {
+  margin: 0;
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(126, 245, 220, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(126, 245, 220, 0.028) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 20%, transparent 75%);
+  z-index: -1;
+}
+
+a { color: inherit; text-decoration: none; }
+button { font-family: inherit; cursor: pointer; }
+img { display: block; max-width: 100%; }
+::selection { background: rgba(31, 209, 176, 0.32); color: #fff; }
+:focus-visible { outline: 2px solid var(--mint-bright); outline-offset: 3px; }
+
+.container { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  letter-spacing: 1.5px;
+  color: var(--mint-bright);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.eyebrow::before { content: ""; width: 20px; height: 2px; background: var(--mint); border-radius: 2px; }
+.sec-head { max-width: 680px; margin-bottom: 46px; }
+.sec-head.center { margin-left: auto; margin-right: auto; text-align: center; }
+.sec-head.center .eyebrow::before { display: none; }
+.sec-title { margin: 12px 0 14px; font-size: clamp(26px, 3.6vw, 40px); line-height: 1.25; letter-spacing: -0.5px; font-weight: 700; }
+.sec-desc { margin: 0; color: var(--ink-2); font-size: 15.5px; line-height: 1.8; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 13px 24px;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  transition: transform .18s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease;
+  white-space: nowrap;
+}
+.btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.btn-primary {
+  background: linear-gradient(135deg, #2ee2bd 0%, #0fa98e 100%);
+  color: #04221b;
+  box-shadow: 0 12px 32px -10px rgba(31, 209, 176, 0.55);
+}
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 18px 40px -10px rgba(31, 209, 176, 0.7); }
+.btn-ghost { background: rgba(16, 48, 40, 0.55); color: var(--ink); border-color: var(--line-strong); }
+.btn-ghost:hover { background: rgba(26, 72, 60, 0.72); border-color: rgba(126, 245, 220, 0.5); transform: translateY(-2px); }
+.btn-sm { padding: 9px 16px; font-size: 13px; border-radius: 10px; }
+
+/* ---------------- 顶部导航 ---------------- */
+.nav-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: rgba(6, 22, 19, 0.8);
+  border-bottom: 1px solid rgba(96, 224, 195, 0.09);
+}
+.nav {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.brand { display: inline-flex; align-items: center; gap: 12px; font-weight: 700; font-size: 19px; letter-spacing: -0.3px; }
+.brand-mark { width: 36px; height: 36px; border-radius: 11px; background: linear-gradient(135deg, #1fd1b0, #0a8873); display: grid; place-items: center; box-shadow: 0 8px 20px -6px rgba(31, 209, 176, .5); flex-shrink: 0; }
+.brand-mark svg { width: 22px; height: 22px; color: #fff; }
+.brand small { font-weight: 500; color: var(--ink-3); font-size: 13px; margin-left: 2px; letter-spacing: 1px; }
+.nav-links { display: flex; align-items: center; gap: 26px; font-size: 13.5px; color: var(--ink-2); }
+.nav-links a:hover { color: var(--mint-bright); }
+.nav-actions { display: flex; align-items: center; gap: 10px; }
+.menu-btn { display: none; background: none; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); width: 40px; height: 40px; align-items: center; justify-content: center; }
+
+/* ---------------- Hero ---------------- */
+.hero { position: relative; padding: 84px 0 64px; overflow: hidden; }
+.hero-glow {
+  position: absolute;
+  top: -140px;
+  left: -180px;
+  width: 760px;
+  height: 620px;
+  background: radial-gradient(circle, rgba(31, 209, 176, 0.17) 0%, rgba(31, 209, 176, 0.04) 42%, transparent 70%);
+  pointer-events: none;
+  z-index: -1;
+}
+.hero-grid { display: grid; grid-template-columns: 1.06fr 1fr; gap: 52px; align-items: center; }
+.release-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 999px;
+  background: rgba(31, 209, 176, 0.09);
+  border: 1px solid rgba(31, 209, 176, 0.26);
+  font-size: 12.5px;
+  color: var(--mint-bright);
+  margin-bottom: 26px;
+}
+.release-pill b { background: rgba(31, 209, 176, 0.2); padding: 2px 9px; border-radius: 999px; font-family: var(--mono); font-weight: 600; font-size: 12px; }
+.hero h1 { margin: 0 0 22px; font-size: clamp(38px, 5vw, 60px); line-height: 1.14; letter-spacing: -1.5px; font-weight: 800; }
+.hero h1 .grad { background: linear-gradient(95deg, #7ef5dc 0%, #1fd1b0 45%, #35b6ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap; }
+.hero-lead { margin: 0 0 32px; font-size: 16.5px; color: var(--ink-2); max-width: 540px; line-height: 1.85; }
+.hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.hero-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; font-size: 13px; color: var(--ink-3); }
+.hero-sub a { color: var(--ink-2); border-bottom: 1px dashed rgba(177, 211, 200, 0.35); padding-bottom: 1px; }
+.hero-sub a:hover { color: var(--mint-bright); border-color: var(--mint-bright); }
+
+/* Hero 交互示意卡 */
+.demo-card {
+  position: relative;
+  border-radius: 26px;
+  background: linear-gradient(165deg, rgba(20, 56, 46, 0.86), rgba(9, 29, 24, 0.94));
+  border: 1px solid rgba(96, 224, 195, 0.22);
+  box-shadow: var(--shadow-lg), inset 0 1px 0 rgba(255,255,255,0.05);
+  padding: 22px 22px 20px;
+  overflow: hidden;
+}
+.demo-card::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: radial-gradient(circle at 85% 0%, rgba(53, 182, 255, 0.12), transparent 45%);
+  pointer-events: none;
+}
+.demo-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; position: relative; z-index: 2; }
+.demo-label { font-size: 11.5px; color: var(--ink-3); font-family: var(--mono); letter-spacing: .6px; }
+.seg { display: inline-flex; background: rgba(4, 16, 13, 0.65); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: transparent; color: var(--ink-3); font-size: 12px; padding: 6px 11px; border-radius: 7px; transition: all .2s; font-weight: 600; }
+.seg button.active { background: rgba(31, 209, 176, 0.18); color: var(--mint-bright); }
+
+.topology { width: 100%; height: 158px; display: block; position: relative; z-index: 1; }
+.topology text { font-family: var(--sans); }
+.path-base { fill: none; stroke: rgba(126, 245, 220, 0.12); stroke-width: 2; }
+.path-live { fill: none; stroke: var(--mint); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 8 12; animation: flow 1.4s linear infinite; transition: opacity .3s; }
+.path-live.alt { opacity: 0; stroke: #4ec3ff; }
+.demo-card.mode-relay .path-live.direct { opacity: 0; }
+.demo-card.mode-relay .path-live.alt { opacity: 1; }
+@keyframes flow { to { stroke-dashoffset: -40; } }
+.node-box { fill: #0e2d25; stroke: rgba(126, 245, 220, 0.35); stroke-width: 1.2; }
+.relay-box { fill: rgba(20, 52, 44, 0.95); stroke: rgba(78, 195, 255, 0.45); transition: stroke .3s; }
+.demo-card.mode-relay .relay-box { stroke: #4ec3ff; filter: drop-shadow(0 0 10px rgba(78,195,255,.35)); }
+.topo-title { font-size: 12.5px; fill: #ecfaf5; font-weight: 600; }
+.topo-sub { font-size: 10.5px; fill: #8fbbae; font-family: var(--mono); }
+.topo-caption { text-align: center; font-size: 12.5px; color: var(--ink-2); margin: 2px 0 18px; min-height: 20px; }
+
+.mini-confirm { position: relative; z-index: 2; background: rgba(5, 20, 16, 0.78); border: 1px solid var(--line); border-radius: 16px; padding: 15px 16px 14px; }
+.mc-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--mint-bright); margin-bottom: 6px; }
+.mc-title { font-size: 13.5px; font-weight: 600; color: var(--ink); margin: 0 0 8px; }
+.mc-files { list-style: none; margin: 0 0 12px; padding: 0; font-size: 11.5px; color: var(--ink-2); font-family: var(--mono); display: flex; flex-direction: column; gap: 3px; }
+.mc-files li { display: flex; justify-content: space-between; }
+.mc-actions { display: flex; align-items: center; gap: 8px; }
+.mc-btn { flex: 1; border-radius: 9px; padding: 7px 0; font-size: 12.5px; font-weight: 600; border: 1px solid var(--line-strong); background: rgba(31, 209, 176, 0.16); color: var(--mint-bright); transition: all .2s; }
+.mc-btn.accept:hover { background: rgba(31, 209, 176, 0.28); }
+.mc-btn.reject { flex: 0 0 78px; background: transparent; color: var(--ink-3); border-color: var(--line); }
+.mc-btn.reject:hover { color: var(--danger); border-color: rgba(243, 139, 109, 0.4); }
+.mc-bar { height: 4px; border-radius: 4px; background: rgba(126, 245, 220, 0.12); overflow: hidden; margin-top: 11px; display: none; }
+.mc-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--brand), var(--mint-bright)); transition: width .3s ease; }
+.mc-status { font-size: 11.5px; margin-top: 9px; min-height: 18px; color: var(--ink-3); }
+.mc-status.ok { color: var(--mint-bright); }
+.mc-status.no { color: var(--warn); }
+.mc-reset { font-size: 11px; color: var(--ink-3); background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.mc-reset:hover { color: var(--mint-bright); }
+
+/* 规格条 */
+.spec-strip { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 34, 28, 0.45); }
+.spec-grid { display: grid; grid-template-columns: repeat(4, 1fr); }
+.spec-item { padding: 24px 22px; border-right: 1px solid var(--line); }
+.spec-item:last-child { border-right: 0; }
+.spec-num { font-size: 28px; font-weight: 800; font-family: var(--mono); color: var(--mint-bright); letter-spacing: -1px; }
+.spec-label { font-size: 13px; color: var(--ink-3); margin-top: 2px; }
+
+/* 通用区块 */
+.section { padding: 100px 0; }
+
+/* 功能卡片 */
+.feat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.feat-card {
+  padding: 28px 26px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: transform .22s ease, border-color .22s ease, background .22s ease;
+}
+.feat-card:hover { transform: translateY(-4px); border-color: rgba(126, 245, 220, 0.36); background: var(--surface-hover); }
+.feat-icon {
+  width: 46px; height: 46px; border-radius: 13px;
+  background: rgba(31, 209, 176, 0.11);
+  border: 1px solid rgba(31, 209, 176, 0.24);
+  display: grid; place-items: center; color: var(--mint-bright); margin-bottom: 20px;
+}
+.feat-icon svg { width: 23px; height: 23px; }
+.feat-card h3 { margin: 0 0 10px; font-size: 18px; font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tag-new { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: rgba(245, 201, 123, 0.14); color: var(--warn); border: 1px solid rgba(245, 201, 123, 0.28); }
+.feat-card p { margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.78; }
+
+/* 三步流程 */
+.steps-band { background: linear-gradient(180deg, rgba(12, 36, 29, 0) 0%, rgba(12, 36, 29, 0.65) 50%, rgba(12, 36, 29, 0) 100%); }
+.steps-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; counter-reset: step; }
+.step-card { position: relative; padding: 30px 28px; border-radius: var(--radius-lg); border: 1px solid var(--line); background: rgba(9, 28, 23, 0.8); }
+.step-num { font-family: var(--mono); font-size: 34px; font-weight: 800; color: rgba(126, 245, 220, 0.28); line-height: 1; margin-bottom: 18px; }
+.step-card h3 { margin: 0 0 10px; font-size: 18px; }
+.step-card p { margin: 0 0 14px; font-size: 14px; color: var(--ink-2); line-height: 1.75; }
+.code-pill { display: inline-block; font-family: var(--mono); font-size: 12px; color: var(--mint-bright); background: rgba(31, 209, 176, 0.09); border: 1px solid var(--line); padding: 3px 10px; border-radius: 7px; }
+
+/* 截图展示 */
+.shot-shell { border-radius: 26px; border: 1px solid var(--line-strong); background: linear-gradient(180deg, rgba(20, 54, 44, 0.7), rgba(9, 26, 21, 0.9)); padding: 18px; box-shadow: var(--shadow-lg); }
+.shot-stage { position: relative; border-radius: 16px; overflow: hidden; background: #eef7f4; aspect-ratio: 1528 / 1082; }
+.shot-slide { position: absolute; inset: 0; opacity: 0; transition: opacity .32s ease; pointer-events: none; }
+.shot-slide.active { opacity: 1; position: relative; pointer-events: auto; }
+.shot-slide img { width: 100%; height: 100%; object-fit: contain; }
+.shot-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+.shot-tab { padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(6, 20, 16, 0.55); color: var(--ink-2); font-size: 13px; font-weight: 600; text-align: center; transition: all .2s; }
+.shot-tab:hover { border-color: var(--line-strong); color: var(--ink); }
+.shot-tab.active { background: rgba(31, 209, 176, 0.14); border-color: rgba(31, 209, 176, 0.5); color: var(--mint-bright); }
+
+/* 下载卡片 */
+.dl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; align-items: stretch; }
+.dl-card { display: flex; flex-direction: column; border-radius: var(--radius-lg); padding: 30px 28px; background: var(--surface); border: 1px solid var(--line); position: relative; }
+.dl-card.featured { background: linear-gradient(170deg, rgba(24, 72, 59, 0.82), rgba(11, 34, 28, 0.92)); border-color: rgba(31, 209, 176, 0.45); box-shadow: 0 26px 60px -24px rgba(31, 209, 176, 0.3); }
+.dl-badge { align-self: flex-start; font-size: 11.5px; font-weight: 600; color: var(--mint-bright); background: rgba(31, 209, 176, 0.12); padding: 4px 10px; border-radius: 999px; margin-bottom: 18px; font-family: var(--mono); }
+.dl-card h3 { margin: 0 0 8px; font-size: 21px; }
+.dl-desc { font-size: 13.5px; color: var(--ink-2); margin: 0 0 20px; line-height: 1.7; }
+.dl-list { list-style: none; margin: 0 0 24px; padding: 0; display: flex; flex-direction: column; gap: 9px; font-size: 13px; color: var(--ink-2); }
+.dl-list li { display: flex; gap: 8px; align-items: flex-start; }
+.dl-list li::before { content: "✓"; color: var(--mint); font-weight: 700; flex-shrink: 0; }
+.dl-card .btn { margin-top: auto; width: 100%; }
+.dl-extra { margin-top: 12px; text-align: center; font-size: 12px; color: var(--ink-3); }
+.dl-extra a { color: var(--mint-bright); text-decoration: underline; text-underline-offset: 3px; }
+
+/* 自建服务代码块 */
+.server-box { margin-top: 26px; border-radius: var(--radius-lg); border: 1px solid var(--line-strong); background: rgba(5, 18, 14, 0.85); padding: 26px 28px; display: grid; grid-template-columns: 1fr 1.2fr; gap: 28px; align-items: center; }
+.server-box h3 { margin: 0 0 10px; font-size: 20px; }
+.server-box p { margin: 0 0 12px; font-size: 14px; color: var(--ink-2); line-height: 1.8; }
+.term { border-radius: 14px; background: #04100d; border: 1px solid rgba(126, 245, 220, 0.2); overflow: hidden; }
+.term-head { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; background: rgba(126, 245, 220, 0.05); border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3); font-family: var(--mono); }
+.copy-btn { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--ink-2); font-size: 11px; padding: 3px 9px; }
+.copy-btn:hover { color: var(--mint-bright); border-color: var(--mint); }
+.term pre { margin: 0; padding: 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.85; color: #c9f7ea; overflow-x: auto; }
+.term pre .cm { color: #5f8d7f; }
+.server-warn { margin-top: 14px; font-size: 12.5px; color: var(--warn); line-height: 1.7; }
+
+/* FAQ */
+.faq-list { max-width: 840px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+details.faq-item { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; transition: border-color .2s; }
+details.faq-item[open] { border-color: var(--line-strong); }
+details.faq-item summary { list-style: none; cursor: pointer; padding: 19px 24px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+details.faq-item summary::-webkit-details-marker { display: none; }
+details.faq-item summary::after { content: "+"; font-size: 22px; font-weight: 400; color: var(--mint); line-height: 1; transition: transform .2s; }
+details.faq-item[open] summary::after { transform: rotate(45deg); }
+.faq-answer { padding: 0 24px 20px; font-size: 14px; color: var(--ink-2); line-height: 1.85; }
+.faq-answer code { font-family: var(--mono); font-size: 12.5px; color: var(--mint-bright); background: rgba(31,209,176,0.09); padding: 2px 6px; border-radius: 5px; }
+
+/* 底部 */
+.footer { border-top: 1px solid var(--line); padding: 56px 0 36px; background: rgba(4, 14, 11, 0.75); }
+.foot-grid { display: flex; justify-content: space-between; align-items: flex-start; gap: 40px; flex-wrap: wrap; margin-bottom: 34px; }
+.foot-links { display: flex; gap: 56px; flex-wrap: wrap; }
+.foot-col h4 { margin: 0 0 14px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.foot-col a { display: block; font-size: 13px; color: var(--ink-3); margin-bottom: 9px; }
+.foot-col a:hover { color: var(--mint-bright); }
+.foot-bottom { border-top: 1px solid rgba(96, 224, 195, 0.08); padding-top: 22px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 12.5px; color: var(--ink-3); }
+
+/* Toast 与入场动画 */
+.toast { position: fixed; left: 50%; bottom: 30px; transform: translate(-50%, 20px); background: #123e33; color: var(--mint-bright); border: 1px solid rgba(31,209,176,.45); padding: 10px 20px; border-radius: 12px; font-size: 13px; opacity: 0; pointer-events: none; transition: all .25s ease; z-index: 100; box-shadow: var(--shadow-lg); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.reveal { opacity: 0; transform: translateY(22px); transition: opacity .65s ease, transform .65s ease; }
+.reveal.visible { opacity: 1; transform: none; }
+
+@media (max-width: 1020px) {
+  .nav-links { display: none; position: absolute; top: 72px; left: 0; right: 0; background: rgba(6, 22, 19, 0.98); padding: 18px 28px 24px; flex-direction: column; align-items: flex-start; gap: 16px; border-bottom: 1px solid var(--line); }
+  .nav-links.open { display: flex; }
+  .menu-btn { display: inline-flex; }
+  .hero-grid { grid-template-columns: 1fr; gap: 40px; }
+  .hero-lead { max-width: none; }
+  .feat-grid, .dl-grid, .steps-grid { grid-template-columns: 1fr 1fr; }
+  .server-box { grid-template-columns: 1fr; }
+  .dl-card:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 720px) {
+  .container { padding: 0 18px; }
+  .brand small { display: none; }
+  .nav-actions .btn-ghost { display: none; }
+  .hero { padding: 48px 0 42px; }
+  .hero h1 { font-size: 36px; letter-spacing: -1px; }
+  .hero-cta .btn { width: 100%; }
+  .section { padding: 68px 0; }
+  .feat-grid, .dl-grid, .steps-grid, .spec-grid { grid-template-columns: 1fr; }
+  .dl-card:last-child { grid-column: auto; }
+  .spec-item { border-right: 0; border-bottom: 1px solid var(--line); padding: 18px 6px; display: flex; align-items: baseline; gap: 14px; }
+  .spec-item:last-child { border-bottom: 0; }
+  .shot-tabs { grid-template-columns: 1fr 1fr; }
+  .server-box { padding: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+  .reveal { opacity: 1; transform: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- ===== 顶部导航 ===== -->
+<div class="nav-wrap">
+  <div class="container nav">
+    <a class="brand" href="#top" aria-label="CrossDrop 首页">
+      <span class="brand-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M4 12h15M12 5l7 7-7 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span>CrossDrop<small>跨网快传</small></span>
+    </a>
+    <nav class="nav-links" id="navLinks" aria-label="主导航">
+      <a href="#features">功能特性</a>
+      <a href="#how">怎么用</a>
+      <a href="#screenshots">界面预览</a>
+      <a href="#selfhost">自建中继</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="btn btn-ghost btn-sm" href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">网页版直达</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Setup-1.1.0.exe" data-latest-win>下载 Windows 版</a>
+      <button class="menu-btn" id="menuBtn" aria-label="打开菜单" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Hero ===== -->
+<header class="hero" id="top">
+  <div class="hero-glow"></div>
+  <div class="container hero-grid">
+    <div>
+      <a class="release-pill" href="https://github.com/zgs7157/crossdrop/releases/tag/v1.1.0" target="_blank" rel="noopener">
+        <b data-latest-ver>v1.1.0</b> 新版发布 · 新增「是否确认接收」
+        <span aria-hidden="true">→</span>
+      </a>
+      <h1>不连同一个 Wi-Fi，<br><span class="grad">跨网也能直接送达。</span></h1>
+      <p class="hero-lead">CrossDrop 跨网快传在电脑与电脑、电脑与手机之间点对点互传文件。8 位连接码免注册配对；能打通就 WebRTC 加密直连，打不通自动改走你自己部署的中继服务——文件不落第三方云。</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Setup-1.1.0.exe" data-latest-win>
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 19h15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          下载 Windows 版 <span data-latest-ver>v1.1.0</span>
+        </a>
+        <a class="btn btn-ghost" href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">
+          打开网页版（免安装）
+          <svg viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M9 7h8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+      </div>
+      <div class="hero-sub">
+        <a href="https://github.com/zgs7157/crossdrop" target="_blank" rel="noopener">GitHub 源码</a>
+        <a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">全部历史版本</a>
+        <span>Windows x64 · 网页版支持 iOS / Android</span>
+      </div>
+    </div>
+
+    <div class="demo-card" id="demoCard">
+      <div class="demo-top">
+        <span class="demo-label">链路交互演示</span>
+        <div class="seg" role="group" aria-label="切换传输链路演示">
+          <button type="button" class="active" id="modePeer" aria-pressed="true">P2P 直连</button>
+          <button type="button" id="modeRelay" aria-pressed="false">自建中继</button>
+        </div>
+      </div>
+
+      <svg class="topology" viewBox="0 0 440 158" aria-hidden="true">
+        <!-- 直连路径 -->
+        <path class="path-base" d="M112 62 C 165 8, 275 8, 328 62" />
+        <path class="path-live direct" d="M112 62 C 165 8, 275 8, 328 62" />
+        <!-- 中继路径 -->
+        <path class="path-base" d="M112 76 L 184 118 M 256 118 L 328 76" />
+        <path class="path-live alt" d="M112 76 L 184 118 M 256 118 L 328 76" />
+        <!-- 中继节点 -->
+        <rect class="relay-box" x="176" y="106" width="88" height="38" rx="10" />
+        <text x="220" y="124" text-anchor="middle" class="topo-title" style="font-size:11.5px">自建服务</text>
+        <text x="220" y="138" text-anchor="middle" class="topo-sub">ws / wss</text>
+        <!-- 左端设备 -->
+        <rect class="node-box" x="14" y="46" width="104" height="66" rx="14" />
+        <text x="66" y="71" text-anchor="middle" class="topo-title">电脑 A</text>
+        <text x="66" y="90" text-anchor="middle" class="topo-sub">7K3F-92QM</text>
+        <!-- 右端设备 -->
+        <rect class="node-box" x="322" y="46" width="104" height="66" rx="14" />
+        <text x="374" y="71" text-anchor="middle" class="topo-title">电脑 B / 手机</text>
+        <text x="374" y="90" text-anchor="middle" class="topo-sub">输入对方码</text>
+      </svg>
+      <p class="topo-caption" id="topoCaption">WebRTC DataChannel · DTLS 端到端加密，文件不经过服务器</p>
+
+      <div class="mini-confirm">
+        <div class="mc-head"><span>收到文件传输请求</span><span class="demo-label">演示</span></div>
+        <p class="mc-title">对方想发送 3 个文件，共 24.8 MB</p>
+        <ul class="mc-files">
+          <li><span>产品原型图.fig</span><span>18.2 MB</span></li>
+          <li><span>现场记录.mp4</span><span>6.5 MB</span></li>
+          <li><span>目录/说明.txt</span><span>0.1 MB</span></li>
+        </ul>
+        <div class="mc-actions" id="mcActions">
+          <button type="button" class="mc-btn reject" id="mcReject">拒绝</button>
+          <button type="button" class="mc-btn accept" id="mcAccept">接收</button>
+        </div>
+        <div class="mc-bar" id="mcBar"><div class="mc-bar-fill" id="mcBarFill"></div></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div class="mc-status" id="mcStatus" aria-live="polite">默认开启确认：你点头后才开始写入文件</div>
+          <button type="button" class="mc-reset" id="mcReset" hidden>重播</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ===== 规格条 ===== -->
+<section class="spec-strip" aria-label="关键规格">
+  <div class="container spec-grid">
+    <div class="spec-item"><div class="spec-num">8 位</div><div class="spec-label">连接码配对 · 无账号无登录</div></div>
+    <div class="spec-item"><div class="spec-num">DTLS</div><div class="spec-label">WebRTC 点对点加密传输</div></div>
+    <div class="spec-item"><div class="spec-num">1 对 1</div><div class="spec-label">会话隔离 · 第三人挤不进来</div></div>
+    <div class="spec-item"><div class="spec-num">0 个</div><div class="spec-label">桌面与开始菜单快捷方式</div></div>
+  </div>
+</section>
+
+<!-- ===== 功能特性 ===== -->
+<section class="section" id="features">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow">核心能力</span>
+      <h2 class="sec-title">把「跨网传文件」里最容易踩的坑都填平</h2>
+      <p class="sec-desc">从 NAT 打洞失败、陌生设备乱塞文件，到传到一半断网留下半截假文件——每一项都在设计上直接处理掉。</p>
+    </div>
+    <div class="feat-grid">
+      <article class="feat-card reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M7 17a4 4 0 01-.6-7.95A5.5 5.5 0 0117 8.5a4.5 4.5 0 01.5 8.97M12 12v9m0-9l-3 3m3-3l3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h3>直连优先，中继兜底</h3>
+        <p>优先 WebRTC NAT 打洞走 DTLS 加密直连；4 秒连不上自动切到你自己的 CrossDrop 自建服务（信令 + 中继二合一），也可强制「只走中继」绕开连不上的公共信令。</p>
+      </article>
+      <article class="feat-card reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3l8 3.5v5c0 5-3.4 8.5-8 9.5-4.6-1-8-4.5-8-9.5v-5L12 3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.8 12l2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h3>接收确认，由你点头 <span class="tag-new">v1.1.0 新增</span></h3>
+        <p>对方点发送后，先弹出确认框展示对方设备、文件清单、大小和保存位置，点「接收」才建句柄传数据。拒绝后文件留在发送队列可重发；不想每次都点可一键开「自动接收」。</p>
+      </article>
+      <article class="feat-card reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M6 3h9l4 4v14H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 16l2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <h3>落盘完整，拒绝假成功</h3>
+        <p>桌面端边收边写同目录 <code>.part</code> 隐藏临时文件，核对字节数一致并关闭句柄后才原子改名成正式文件，再回 ACK 给发送方。取消、断线或退出自动清理残留。</p>
+      </article>
+      <article class="feat-card reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="6" width="17" height="12" rx="3" stroke="currentColor" stroke-width="1.7"/><path d="M7 10v4M10.5 10v4M14 10v4M17 10v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+        <h3>8 位连接码，一人一窗</h3>
+        <p>不含易混淆的 0、1、I、O，输入满 8 位自动发起连接。自建中继上同一主机同一时刻只接待一个会话，第三人挤入会提示正忙，绝不会把文件串给别人。</p>
+      </article>
+      <article class="feat-card reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 13h8M12 9v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+        <h3>多文件与整文件夹队列</h3>
+        <p>拖拽或选择整批文件、整个文件夹，逐个发送并实时显示速度与进度。桌面端自动还原文件夹层级，同名文件自动加序号不覆盖旧文件，并规避 Windows 保留名与路径非法字符。</p>
+      </article>
+      <article class="feat-card reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 15v4a2 2 0 002 2h10a2 2 0 002-2v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+        <h3>干净安装，卸载零残留</h3>
+        <p>NSIS 安装程序可选路径，不生成任何桌面或开始菜单快捷方式（还会清理旧版遗留）。卸载时删除整个安装目录、设置目录与注册表项，不留后台驻留。</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 使用步骤 ===== -->
+<section class="section steps-band" id="how">
+  <div class="container">
+    <div class="sec-head center reveal">
+      <span class="eyebrow">三步上手</span>
+      <h2 class="sec-title">一分钟跑通第一次跨网传输</h2>
+    </div>
+    <div class="steps-grid">
+      <div class="step-card reveal">
+        <div class="step-num">01</div>
+        <h3>装电脑端，或直接用网页版</h3>
+        <p>两台电脑各自安装桌面版；手机不用装 App，用浏览器打开网页版即可。保持两台设备都在联网状态。</p>
+        <span class="code-pill">免注册 · 免登录</span>
+      </div>
+      <div class="step-card reveal">
+        <div class="step-num">02</div>
+        <h3>把 8 位连接码发给对方</h3>
+        <p>微信、QQ 或口头告诉对方你的连接码（形如 <code>7K3F-92QM</code>），对方在右侧输入满 8 位，几秒后显示「已连接」。</p>
+        <span class="code-pill">7K3F-92QM</span>
+      </div>
+      <div class="step-card reveal">
+        <div class="step-num">03</div>
+        <h3>拖入文件，对方确认开传</h3>
+        <p>文件拖进左侧「发送」区点发送，对方弹窗点「接收」即开始流式传输；收完点文件夹图标直接打开所在目录。</p>
+        <span class="code-pill">边收边写盘 · 自动改名</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 界面实拍 ===== -->
+<section class="section" id="screenshots">
+  <div class="container">
+    <div class="sec-head reveal">
+      <span class="eyebrow">真实界面</span>
+      <h2 class="sec-title">没有花里胡哨的后台，打开就是收发两件事</h2>
+      <p class="sec-desc">桌面端与网页版共用同一套清爽界面。下面四张截图均来自当前版本的真实运行窗口。</p>
+    </div>
+    <div class="shot-shell reveal">
+      <div class="shot-stage">
+        <div class="shot-slide" id="shot-1"><img src="assets/screenshot-1-idle.png" alt="CrossDrop 空闲主界面：上方我的连接码与对方连接码，下方发送与接收面板"></div>
+        <div class="shot-slide" id="shot-2"><img src="assets/screenshot-2-queue.png" alt="CrossDrop 待发送队列：多文件排队、大小与进度条"></div>
+        <div class="shot-slide" id="shot-3"><img src="assets/screenshot-3-settings.png" alt="CrossDrop 设置弹窗：接收目录、自建服务地址、口令、连接方式与 TURN"></div>
+        <div class="shot-slide active" id="shot-4"><img src="assets/screenshot-4-confirm.png" alt="CrossDrop 接收确认弹窗：展示对方设备、文件清单、保存位置与拒绝/接收按钮"></div>
+      </div>
+      <div class="shot-tabs" role="tablist" aria-label="切换界面截图">
+        <button type="button" class="shot-tab" data-shot="1" role="tab" aria-selected="false">空闲主界面</button>
+        <button type="button" class="shot-tab" data-shot="2" role="tab" aria-selected="false">多文件发送队列</button>
+        <button type="button" class="shot-tab" data-shot="3" role="tab" aria-selected="false">自建服务与设置</button>
+        <button type="button" class="shot-tab active" data-shot="4" role="tab" aria-selected="true">接收确认弹窗（新）</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 下载入口 ===== -->
+<section class="section" id="download">
+  <div class="container">
+    <div class="sec-head center reveal">
+      <span class="eyebrow">获取 CrossDrop</span>
+      <h2 class="sec-title">选一种适合你的方式开始</h2>
+      <p class="sec-desc">全部免费开源（MIT）。桌面端和网页版通过连接码互通，也可以在自建的同一个中继服务下会合。</p>
+    </div>
+    <div class="dl-grid">
+      <article class="dl-card featured reveal">
+        <span class="dl-badge">推荐电脑端 · <span data-latest-ver>v1.1.0</span></span>
+        <h3>Windows 桌面版</h3>
+        <p class="dl-desc">Windows 10 / 11（64 位）原生桌面应用，安装包约 81.7 MB，接收边下边写盘不占内存。</p>
+        <ul class="dl-list">
+          <li>支持几十 GB 大文件与整文件夹传输</li>
+          <li>.part 原子落盘 + 逐文件 ACK 落盘确认</li>
+          <li>不创建桌面/开始菜单快捷方式</li>
+        </ul>
+        <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Setup-1.1.0.exe" data-latest-win>下载安装包 .exe</a>
+        <div class="dl-extra"><a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">查看 Release 更新日志</a></div>
+      </article>
+
+      <article class="dl-card reveal">
+        <span class="dl-badge">手机 / 临时电脑 · 免安装</span>
+        <h3>网页版</h3>
+        <p class="dl-desc">iPhone、安卓手机、Mac 或另一台没装软件的电脑，打开浏览器就能互传。</p>
+        <ul class="dl-list">
+          <li>地址：<span style="font-family:var(--mono);color:var(--mint-bright)">zgs7157.github.io/crossdrop</span></li>
+          <li>同样可以接收确认、走自建中继</li>
+          <li>收到的文件由浏览器下载保存</li>
+        </ul>
+        <a class="btn btn-ghost" href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">在新标签页打开网页版</a>
+        <div class="dl-extra">超大文件建议改用桌面版（网页版受浏览器内存限制）</div>
+      </article>
+
+      <article class="dl-card reveal">
+        <span class="dl-badge">跨网兜底 · 独立部署</span>
+        <h3>自建中继服务</h3>
+        <p class="dl-desc">部署在 VPS、家里公网 IPv6 或任何一台双方都能访问的机器上，彻底摆脱公共信令限制。</p>
+        <ul class="dl-list">
+          <li>Node.js 18+ 即可，只有一个 ws 依赖</li>
+          <li>信令 + 中继二合一，支持口令鉴权</li>
+          <li>支持 wss://、一对一防串线、背压保护</li>
+        </ul>
+        <a class="btn btn-ghost" href="https://github.com/zgs7157/crossdrop/releases/download/v1.1.0/CrossDrop-Server-1.1.0.zip" data-latest-srv>下载服务端包 .zip</a>
+        <div class="dl-extra"><a href="https://github.com/zgs7157/crossdrop/tree/main/server" target="_blank" rel="noopener">服务端源码与说明</a></div>
+      </article>
+    </div>
+
+    <!-- ===== 自建服务配置 ===== -->
+    <div class="server-box reveal" id="selfhost">
+      <div>
+        <span class="eyebrow" style="margin-bottom:10px">自建中继怎么配</span>
+        <h3>一条命令启动，两边填同一个地址</h3>
+        <p>把服务端 zip 解压到服务器任意目录（根目录平铺，不挑外层文件夹），装好依赖即可运行：</p>
+        <p style="font-size:13.5px">启动后在 CrossDrop「设置」里把自建服务地址填为 <span class="code-pill">ws://服务器IP:9000/ws</span>，口令填一致，连接方式保持「先直连，连不上自动走中继」即可。</p>
+        <div class="server-warn">安全提醒：<code>ws://</code> 本身不加密传输层，公网开放请务必加 <code>--token</code> 口令，并建议用 Nginx / Caddy 配置证书后使用 <code>wss://</code> 反代。即便用 ws://，文件也只流经你自己的服务器，不经过第三方云。</div>
+      </div>
+      <div class="term">
+        <div class="term-head"><span>终端 · 解压目录下执行</span><button type="button" class="copy-btn" data-copy-target="srvCmd">复制命令</button></div>
+        <pre id="srvCmd">npm install
+node index.js --port 9000 --token 你的口令
+
+<span class="cm"># 验证：浏览器打开 http://服务器IP:9000/health 返回 {"ok":true,...}</span>
+<span class="cm"># Nginx 反代 wss:// 时记得加：</span>
+<span class="cm"># proxy_set_header Upgrade $http_upgrade;</span>
+<span class="cm"># proxy_set_header Connection "upgrade";</span></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== FAQ ===== -->
+<section class="section" id="faq">
+  <div class="container">
+    <div class="sec-head center reveal">
+      <span class="eyebrow">常见问题</span>
+      <h2 class="sec-title">你关心的问题，直接给答案</h2>
+    </div>
+    <div class="faq-list reveal">
+      <details class="faq-item" open>
+        <summary>同 Wi-Fi 传得好好的，一跨网（如家里到公司、手机流量）就找不到对方？</summary>
+        <div class="faq-answer">家宽和公司网大多在运营商 NAT 后面，公网打洞不一定成功。解决办法：双方都在「设置」里填上同一个自建服务地址（例如 <code>ws://你的服务器:9000/ws</code>）和口令，连接方式选「先直连，连不上自动走中继」，4 秒连不上就会自动走自建中继。如果连公共 PeerJS 信令都连不上，改成「只走自建服务」即可完全不依赖外部信令。</div>
+      </details>
+      <details class="faq-item">
+        <summary>文件会经过 CrossDrop 官方服务器吗？安全吗？</summary>
+        <div class="faq-answer">不会。CrossDrop 没有官方文件服务器。点对点直连时文件通过 WebRTC DTLS 加密通道直达对方，只经过你们两端的网络路径；走自建中继时文件以应用层帧经你自己部署的那台服务器转发，服务器不落盘。公网建议配 <code>wss://</code> 加密传输层。</div>
+      </details>
+      <details class="faq-item">
+        <summary>传了一半断网或者我取消了，对方文件夹里会留下坏掉的半截文件吗？</summary>
+        <div class="faq-answer">不会留下冒充完整的文件。桌面版接收时先写 <code>.part</code> 临时文件，全部字节核对无误且关闭句柄成功后才改名为正式文件名。取消、断线或关闭应用都会自动删除未完成的 <code>.part</code>。重连后手动重发即可（暂不支持断点续传）。</div>
+      </details>
+      <details class="faq-item">
+        <summary>安装后桌面上怎么没有图标？被 SmartScreen 拦截怎么办？</summary>
+        <div class="faq-answer">CrossDrop 有意不创建桌面和开始菜单快捷方式。直接打开安装目录运行 <code>CrossDrop.exe</code> 即可（默认在 <code>%LOCALAPPDATA%\Programs\CrossDrop</code>，也可以右键「固定到任务栏」）。安装包未购买代码签名证书，SmartScreen 提示「未知发布者」时点「更多信息 → 仍要运行」即可；源码完全公开可自行核对或本地构建。</div>
+      </details>
+      <details class="faq-item">
+        <summary>网页版和桌面版有什么区别？手机能同时收多个人的文件吗？</summary>
+        <div class="faq-answer">配对、确认弹窗、自建中继、文件夹发送两边都一样。区别主要在接收落盘：桌面版流式写盘不占内存，适合几十 GB 大文件；网页版在浏览器里汇总后触发下载，超大文件受手机/浏览器内存限制。另外无论哪个端，同一连接码同一时间只接待一个对端会话，第三人接入会收到「对方正忙」提示，保护原会话不被打断。</div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Footer ===== -->
+<footer class="footer">
+  <div class="container">
+    <div class="foot-grid">
+      <div style="max-width:360px">
+        <a class="brand" href="#top" style="margin-bottom:14px">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M4 12h15M12 5l7 7-7 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span>CrossDrop<small>跨网快传</small></span>
+        </a>
+        <p style="font-size:13px;color:var(--ink-3);margin:0;line-height:1.8">开源、无账号、不依赖第三方中继云的跨网文件互传工具。文件只在你与对方（或你自己的服务器）之间流动。</p>
+      </div>
+      <div class="foot-links">
+        <div class="foot-col">
+          <h4>产品</h4>
+          <a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">下载最新版</a>
+          <a href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">网页版直达</a>
+          <a href="https://github.com/zgs7157/crossdrop" target="_blank" rel="noopener">GitHub 仓库</a>
+        </div>
+        <div class="foot-col">
+          <h4>自建与开源</h4>
+          <a href="https://github.com/zgs7157/crossdrop/tree/main/server" target="_blank" rel="noopener">自建服务文档</a>
+          <a href="https://github.com/zgs7157/crossdrop/blob/main/README.md" target="_blank" rel="noopener">完整 README</a>
+          <a href="https://github.com/zgs7157/crossdrop/blob/main/LICENSE" target="_blank" rel="noopener">MIT 开源许可</a>
+        </div>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>MIT © 2026 zgs7157 · CrossDrop 跨网快传</span>
+      <span>官网托管于 Cloudflare Pages · 网页版工具保留在原 GitHub Pages 地址</span>
+    </div>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* 移动端菜单 */
+  var menuBtn = document.getElementById('menuBtn');
+  var navLinks = document.getElementById('navLinks');
+  menuBtn.addEventListener('click', function () {
+    var open = navLinks.classList.toggle('open');
+    menuBtn.setAttribute('aria-expanded', String(open));
+  });
+  navLinks.querySelectorAll('a').forEach(function (a) {
+    a.addEventListener('click', function () {
+      navLinks.classList.remove('open');
+      menuBtn.setAttribute('aria-expanded', 'false');
+    });
+  });
+
+  /* Toast */
+  var toastEl = document.getElementById('toast');
+  var toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2400);
+  }
+
+  /* 链路切换演示 */
+  var demoCard = document.getElementById('demoCard');
+  var modePeer = document.getElementById('modePeer');
+  var modeRelay = document.getElementById('modeRelay');
+  var topoCaption = document.getElementById('topoCaption');
+  function setMode(relay) {
+    demoCard.classList.toggle('mode-relay', relay);
+    modePeer.classList.toggle('active', !relay);
+    modeRelay.classList.toggle('active', relay);
+    modePeer.setAttribute('aria-pressed', String(!relay));
+    modeRelay.setAttribute('aria-pressed', String(relay));
+    topoCaption.textContent = relay
+      ? '自建服务转发 · 文件只经过你自己的服务器，不经第三方云'
+      : 'WebRTC DataChannel · DTLS 端到端加密，文件不经过服务器';
+  }
+  modePeer.addEventListener('click', function () { setMode(false); });
+  modeRelay.addEventListener('click', function () { setMode(true); });
+
+  /* 接收确认小演示 */
+  var mcAccept = document.getElementById('mcAccept');
+  var mcReject = document.getElementById('mcReject');
+  var mcStatus = document.getElementById('mcStatus');
+  var mcBar = document.getElementById('mcBar');
+  var mcBarFill = document.getElementById('mcBarFill');
+  var mcReset = document.getElementById('mcReset');
+  var mcBusy = false;
+
+  function resetMc() {
+    mcBusy = false;
+    mcAccept.disabled = false;
+    mcReject.disabled = false;
+    mcBar.style.display = 'none';
+    mcBarFill.style.width = '0%';
+    mcReset.hidden = true;
+    mcStatus.className = 'mc-status';
+    mcStatus.textContent = '默认开启确认：你点头后才开始写入文件';
+  }
+  mcAccept.addEventListener('click', function () {
+    if (mcBusy) return;
+    mcBusy = true;
+    mcAccept.disabled = true;
+    mcReject.disabled = true;
+    mcReset.hidden = true;
+    mcBar.style.display = 'block';
+    mcStatus.className = 'mc-status';
+    mcStatus.textContent = '已同意接收，正在流式写入 .part 临时文件…';
+    var p = 0;
+    var timer = setInterval(function () {
+      p += 20;
+      mcBarFill.style.width = Math.min(100, p) + '%';
+      if (p >= 100) {
+        clearInterval(timer);
+        setTimeout(function () {
+          mcBar.style.display = 'none';
+          mcStatus.className = 'mc-status ok';
+          mcStatus.textContent = '✓ 字节核对一致，已原子改名为正式文件（演示完成）';
+          mcReset.hidden = false;
+          mcBusy = false;
+        }, 180);
+      }
+    }, 200);
+  });
+  mcReject.addEventListener('click', function () {
+    if (mcBusy) return;
+    mcStatus.className = 'mc-status no';
+    mcStatus.textContent = '已拒绝：接收端 0 落盘，文件留在发送端队列可重发';
+    mcReset.hidden = false;
+  });
+  mcReset.addEventListener('click', resetMc);
+
+  /* 截图画廊切换（纯类切换，不替换 src） */
+  var shotTabs = Array.prototype.slice.call(document.querySelectorAll('.shot-tab'));
+  var shotSlides = Array.prototype.slice.call(document.querySelectorAll('.shot-slide'));
+  shotTabs.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-shot');
+      shotTabs.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      shotSlides.forEach(function (s) { s.classList.toggle('active', s.id === 'shot-' + id); });
+    });
+  });
+
+  /* 命令复制 */
+  document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var target = document.getElementById(btn.getAttribute('data-copy-target'));
+      if (!target) return;
+      var text = target.innerText.split('\n').filter(function (line) {
+        return line.trim() && line.trim().indexOf('#') !== 0;
+      }).join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { toast('启动命令已复制'); }, function () { toast('复制失败，请手动选中复制'); });
+      } else {
+        toast('请手动选中命令复制');
+      }
+    });
+  });
+
+  /* 自动读取 GitHub 最新 Release 更新下载链接（失败保留 v1.1.0 默认直链） */
+  if (typeof fetch === 'function') {
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timeout = setTimeout(function () { if (controller) controller.abort(); }, 5000);
+    fetch('https://api.github.com/repos/zgs7157/crossdrop/releases/latest', { signal: controller ? controller.signal : undefined })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        clearTimeout(timeout);
+        if (!data || !data.tag_name || data.prerelease || data.draft) return;
+        var assets = data.assets || [];
+        var winAsset = assets.filter(function (a) { return /^CrossDrop-Setup-.*\.exe$/i.test(a.name); })[0];
+        var srvAsset = assets.filter(function (a) { return /^CrossDrop-Server-.*\.zip$/i.test(a.name); })[0];
+        document.querySelectorAll('[data-latest-ver]').forEach(function (el) { el.textContent = data.tag_name; });
+        if (winAsset) document.querySelectorAll('[data-latest-win]').forEach(function (el) { el.href = winAsset.browser_download_url; });
+        if (srvAsset) document.querySelectorAll('[data-latest-srv]').forEach(function (el) { el.href = srvAsset.browser_download_url; });
+      })
+      .catch(function () {});
+  }
+
+  /* 入场动效 */
+  var reveals = document.querySelectorAll('.reveal');
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.08 });
+    reveals.forEach(function (el) { io.observe(el); });
+  } else {
+    reveals.forEach(function (el) { el.classList.add('visible'); });
+  }
+})();
+</script>
+<!-- Cloudflare Web Analytics -->
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "9b53cad0095b46e289840c5963dbe399"}'></script>
+<!-- End Cloudflare Web Analytics -->
+</body>
+</html>
