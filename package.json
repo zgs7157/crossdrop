@@ -24,7 +24,8 @@
     "test:e2e:mobile": "electron tests/e2e-mobile/run-mobile-e2e.js",
     "package:server": "node scripts/package-server.js",
     "assets": "node scripts/prepare-assets.js",
-    "dist": "node scripts/prepare-assets.js && electron-builder --win nsis"
+    "dist": "node scripts/prepare-assets.js && electron-builder --win nsis",
+    "dist:win:arm64": "node scripts/prepare-assets.js && electron-builder --win nsis --arm64 --config electron-builder.arm64.json"
   },
   "dependencies": {
     "ws": "^8.23.0"

@@ -1,0 +1,48 @@
+{
+  "appId": "com.zgs7157.crossdrop",
+  "productName": "CrossDrop",
+  "copyright": "Copyright © 2026 zgs7157",
+  "directories": {
+    "output": "dist-arm64",
+    "buildResources": "build"
+  },
+  "files": [
+    "electron/**/*",
+    "src/**/*",
+    "build/icon.ico",
+    "package.json"
+  ],
+  "asar": true,
+  "win": {
+    "icon": "build/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "artifactName": "CrossDrop-Setup-${version}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": true,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": false,
+    "createStartMenuShortcut": false,
+    "shortcutName": "CrossDrop 跨网快传",
+    "uninstallDisplayName": "CrossDrop 跨网快传",
+    "deleteAppDataOnUninstall": true,
+    "include": "build/installer.nsh",
+    "installerLanguages": [
+      "zh_CN"
+    ],
+    "language": "2052",
+    "runAfterFinish": true,
+    "artifactName": "CrossDrop-Setup-${version}-arm64.${ext}"
+  },
+  "artifactName": "CrossDrop-Setup-${version}-arm64.${ext}",
+  "npmRebuild": false
+}

@@ -403,7 +403,7 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
       <div class="hero-cta">
         <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Setup-1.2.0.exe" data-latest-win>
           <svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4.5 19h15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          下载 Windows 版 <span data-latest-ver>v1.1.0</span>
+          下载 Windows 版 <span data-latest-ver>v1.2.0</span>
         </a>
         <a class="btn btn-ghost" href="https://zgs7157.github.io/crossdrop/" target="_blank" rel="noopener">
           打开网页版（免安装）
@@ -413,7 +413,7 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
       <div class="hero-sub">
         <a href="https://github.com/zgs7157/crossdrop" target="_blank" rel="noopener">GitHub 源码</a>
         <a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">全部历史版本</a>
-        <span>Windows x64 · 网页版支持 iOS / Android</span>
+        <span>Windows x64 / ARM64 · 安卓与 iOS 原生 ARM64</span>
       </div>
     </div>
 
@@ -590,14 +590,14 @@ details.faq-item[open] summary::after { transform: rotate(45deg); }
       <article class="dl-card featured reveal">
         <span class="dl-badge">推荐电脑端 · <span data-latest-ver>v1.2.0</span></span>
         <h3>Windows 桌面版</h3>
-        <p class="dl-desc">Windows 10 / 11（64 位）桌面应用，接收边下边写盘，几十 GB 大文件也不占内存。</p>
+        <p class="dl-desc">Windows 10 / 11 桌面应用（提供 x64 与原生 ARM64 两种安装包），接收边下边写盘，几十 GB 大文件也不占内存。</p>
         <ul class="dl-list">
           <li>支持几十 GB 大文件与整文件夹传输</li>
           <li>.part 原子落盘 + 逐文件 ACK 落盘确认</li>
           <li>不创建桌面/开始菜单快捷方式</li>
         </ul>
         <a class="btn btn-primary" href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Setup-1.2.0.exe" data-latest-win>下载安装包 .exe</a>
-        <div class="dl-extra"><a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">查看 Release 更新日志</a></div>
+        <div class="dl-extra"><a href="https://github.com/zgs7157/crossdrop/releases/download/v1.2.0/CrossDrop-Setup-1.2.0-arm64.exe" data-latest-win-arm64>下载 ARM64 版（骁龙 X 等 ARM 电脑）</a><br><a href="https://github.com/zgs7157/crossdrop/releases/latest" target="_blank" rel="noopener">查看 Release 更新日志</a></div>
       </article>
 
       <article class="dl-card reveal">
@@ -905,12 +905,14 @@ node index.js --port 9000 --token 你的口令
         if (!data || !data.tag_name || data.prerelease || data.draft) return;
         var assets = data.assets || [];
         function pickAsset(re) { return assets.filter(function (a) { return re.test(a.name); })[0]; }
-        var winAsset = pickAsset(/^CrossDrop-Setup-.*\.exe$/i);
+        var winAsset = pickAsset(/^CrossDrop-Setup-\d+\.\d+\.\d+\.exe$/i);
+        var winArmAsset = pickAsset(/^CrossDrop-Setup-.*-arm64\.exe$/i);
         var srvAsset = pickAsset(/^CrossDrop-Server-.*\.zip$/i);
         var apkAsset = pickAsset(/^CrossDrop-Android-.*\.apk$/i);
         var iosAsset = pickAsset(/^CrossDrop-iOS-.*-unsigned\.ipa$/i);
         document.querySelectorAll('[data-latest-ver]').forEach(function (el) { el.textContent = data.tag_name; });
         if (winAsset) document.querySelectorAll('[data-latest-win]').forEach(function (el) { el.href = winAsset.browser_download_url; });
+        if (winArmAsset) document.querySelectorAll('[data-latest-win-arm64]').forEach(function (el) { el.href = winArmAsset.browser_download_url; });
         if (srvAsset) document.querySelectorAll('[data-latest-srv]').forEach(function (el) { el.href = srvAsset.browser_download_url; });
         if (apkAsset) document.querySelectorAll('[data-latest-apk]').forEach(function (el) { el.href = apkAsset.browser_download_url; });
         if (iosAsset) document.querySelectorAll('[data-latest-ios]').forEach(function (el) { el.href = iosAsset.browser_download_url; });

@@ -16,3 +16,6 @@ android/app/src/main/assets/web/
 ios/CrossDrop.xcodeproj/
 ios/build/
 ios/Resources/web/
+dist-arm64/
+build-cache/
+relay-server/

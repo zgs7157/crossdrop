@@ -39,7 +39,7 @@
 
 ## 安装
 
-1. 打开 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 `CrossDrop-Setup-1.2.0.exe`（Windows x64，未签名）。
+1. 打开 [Releases](https://github.com/zgs7157/crossdrop/releases/latest) 下载 `CrossDrop-Setup-1.2.0.exe`（Windows x64，未签名）；若为骁龙 X 等 Windows on ARM 电脑，下载 `CrossDrop-Setup-1.2.0-arm64.exe`（Windows ARM64 原生版）。安卓与 iOS 原生安装包本身已原生兼容 ARM64。
 2. 双击运行，选择安装路径（默认 `%LOCALAPPDATA%\Programs\CrossDrop`），点「安装」，没有下一步向导、没有捆绑项。
 3. 安装后**不会**生成桌面或开始菜单快捷方式，直接运行安装目录里的 `CrossDrop.exe` 即可（可右键「固定到任务栏」）。
 
@@ -52,7 +52,7 @@ npm install
 npm run dist      # 先由 scripts/prepare-assets.js 准备图标与前端库，再打包
 ```
 
-产物是 `dist\CrossDrop-Setup-1.2.0.exe`；服务端独立部署包用 `npm run package:server` 生成 `CrossDrop-Server-1.2.0.zip`（解压后根目录直接运行 `node index.js`）。
+产物是 `dist\CrossDrop-Setup-1.2.0.exe`（ARM64 安装包用 `npm run dist:win:arm64` 构建，输出在 `dist-arm64\`）；服务端独立部署包用 `npm run package:server` 生成 `CrossDrop-Server-1.2.0.zip`（解压后根目录直接运行 `node index.js`）。
 
 > 安装包未做代码签名，Windows SmartScreen 可能提示「未知发布者」，选择「更多信息 → 仍要运行」即可；源码在本仓库可自行核对、自行构建。
 
