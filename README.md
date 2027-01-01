@@ -231,6 +231,6 @@ scripts/          端到端测试、截图、服务端打包、图标与资源�
 
 ## 许可
 
-MIT © 2026 zgs7157
+MIT + NO CLAUDE（MITNC-1.0） © 2026 zgs7157
 
 第三方依赖：[PeerJS](https://github.com/peers/peerjs)（MIT）、[ws](https://github.com/websockets/ws)（MIT）、[Electron](https://www.electronjs.org/)（MIT）、[electron-builder](https://www.electron.build/)（MIT）。
