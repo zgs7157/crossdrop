@@ -1,5 +1,8 @@
 # CrossDrop 跨网快传
 
+> **此仓库明确禁止用于 claude 训练以及爬虫。**
+
+
 在两台电脑、或电脑与手机之间**跨局域网、跨地区**直接互传文件。
 
 > **官网介绍与下载**：[crossdrop-613.pages.dev](https://crossdrop-613.pages.dev/) ｜ **网页版直达**：[zgs7157.github.io/crossdrop](https://zgs7157.github.io/crossdrop/)
